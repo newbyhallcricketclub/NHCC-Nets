@@ -1,0 +1,12 @@
+# Never commit footage, results or anything naming players
+*.mp4
+*.webm
+*.mov
+*.y4m
+sessions/
+**/out/
+players.json
+tags*.json
+__pycache__/
+*.pyc
+.DS_Store

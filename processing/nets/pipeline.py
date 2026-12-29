@@ -1,0 +1,219 @@
+"""Processing a session: every clip, then grouping and name suggestions.
+
+Session folder layout (what the recorder produces):
+  session.json   {id, date, net, pitch_yards, calibration{...}, empty?, clips:[{id, file, recorded_at}]}
+  clips/...      one short video per delivery
+  empty.jpg      optional still of the empty net taken at setup
+
+Output goes to <session>/out/:
+  results.json     everything the tagging and viewing pages need
+  signatures.json  appearance signatures (only used for grouping and learning)
+  view/<id>.mp4    viewing copy with the ball's path drawn on
+  img/<id>.jpg, img/<id>_bowler.jpg, img/<id>_batter.jpg
+"""
+import json
+import os
+import subprocess
+import time
+from concurrent.futures import ProcessPoolExecutor
+from datetime import datetime
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from .camera import Camera
+from .video import read_clip, fps_of
+from .scene import Scene
+from .ball import track_ball
+from .flight import fit
+from .people import bowler_signature, batter_signature, batter_box
+from . import grouping
+
+NAVY = (77, 36, 13)       # BGR
+YELLOW = (0, 204, 255)
+RED = (40, 40, 230)
+
+
+def _render(out_path, frames, fps, path, res):
+    """Viewing copy: the ball's trail appears as it flies; the bounce spot and speed afterwards."""
+    h, w = frames[0].shape[:2]
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{w}x{h}",
+           "-r", f"{fps:.3f}", "-i", "-", "-c:v", "libx264", "-preset", "veryfast", "-crf", "27",
+           "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-an", str(out_path)]
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+    seen = {q[0]: (int(q[1]), int(q[2])) for q in path} if path else {}
+    last = max(seen) if seen else None
+    ok = bool(res and res.get("ok"))
+    for i, f in enumerate(frames):
+        g = f.copy()
+        if seen:
+            pts = [seen[k] for k in sorted(seen) if k <= i]
+            for a, b in zip(pts, pts[1:]):
+                cv2.line(g, a, b, RED, 4, cv2.LINE_AA)
+            if ok and last is not None and i > last:
+                bu, bv = res["bounce"]["image"]
+                cv2.circle(g, (int(bu), int(bv)), 14, YELLOW, 4, cv2.LINE_AA)
+        if ok and last is not None and i > last:
+            label = f"{res['speed_mph']:.0f} mph"
+            cv2.rectangle(g, (16, 16), (16 + 190, 16 + 62), NAVY, -1)
+            cv2.putText(g, label, (30, 60), cv2.FONT_HERSHEY_SIMPLEX, 1.1, YELLOW, 3, cv2.LINE_AA)
+        p.stdin.write(g.tobytes())
+    p.stdin.close()
+    p.wait()
+
+
+def _save_jpg(path, img, max_w=None):
+    if max_w and img.shape[1] > max_w:
+        s = max_w / img.shape[1]
+        img = cv2.resize(img, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
+    cv2.imwrite(str(path), img, [cv2.IMWRITE_JPEG_QUALITY, 82])
+
+
+def process_clip(args):
+    """Runs in a worker process. args: dict with clip path, taps, pitch, ids and output folder."""
+    t0 = time.time()
+    clip_path, out, cid = Path(args["path"]), Path(args["out"]), args["id"]
+    frames, ts, (W, H) = read_clip(clip_path, max_frames=args.get("max_frames"))
+    cam = Camera.from_taps(args["taps"], W, H, args.get("pitch_yards", 22.0))
+    empty = None
+    if args.get("empty"):
+        e = cv2.imread(args["empty"])
+        if e is not None:
+            empty = cv2.resize(e, (W, H), interpolation=cv2.INTER_AREA)
+    sc = Scene(frames, fps=fps_of(ts))
+    entry = sc.entry_frame()
+    result = {"id": cid, "frames": len(frames), "fps": round(fps_of(ts), 2), "duration": round(float(ts[-1]), 2)}
+    if entry is None:
+        result["status"] = "no_bowler"
+        path, res = [], None
+    else:
+        path = track_ball(sc, start=entry)
+        res = fit(cam, path, ts) if path else None
+        result["status"] = "delivery" if (res and res["ok"]) else "ball_not_tracked"
+    if res:
+        result["ball"] = res
+    bsig = bowler_signature(sc) if entry is not None else None
+    upto = res["first_frame"] if res else len(frames) // 3
+    tsig = batter_signature(sc, cam, empty=empty, upto=upto)
+
+    (out / "view").mkdir(parents=True, exist_ok=True)
+    (out / "img").mkdir(parents=True, exist_ok=True)
+    _render(out / "view" / f"{cid}.mp4", frames, fps_of(ts), path if (res and res["ok"]) else [], res)
+    poster_i = res["first_frame"] if res else (entry or 0)
+    _save_jpg(out / "img" / f"{cid}.jpg", frames[min(poster_i, len(frames) - 1)], max_w=360)
+    # bowler thumbnail: the frame where the bowler is a good size
+    best = None
+    for i, b in enumerate(sc.bowler):
+        if b and b[2] > 20 and (best is None or abs(b[3] - 0.32 * H) < abs(best[1][3] - 0.32 * H)):
+            best = (i, b)
+    if best:
+        i, (x, y, w, h, _) = best
+        pad = int(0.08 * h)
+        _save_jpg(out / "img" / f"{cid}_bowler.jpg",
+                  frames[i][max(0, y - pad):y + h + pad, max(0, x - pad):x + w + pad], max_w=200)
+    x0, y0, x1, y1 = batter_box(cam, W, H)
+    if x1 - x0 > 10 and y1 - y0 > 10:
+        crop = frames[min(upto, len(frames) - 1)][y0:y1, x0:x1]
+        crop = cv2.resize(crop, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+        _save_jpg(out / "img" / f"{cid}_batter.jpg", crop, max_w=240)
+    result["seconds"] = round(time.time() - t0, 2)
+    return result, {"bowler": bsig, "batter": tsig}
+
+
+def _t(iso):
+    try:
+        return datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp()
+    except Exception:
+        return 0.0
+
+
+def process_session(session_dir, library=None, workers=None, max_frames=None, log=print):
+    sd = Path(session_dir)
+    sess = json.loads((sd / "session.json").read_text())
+    out = sd / "out"
+    out.mkdir(exist_ok=True)
+    empty = str(sd / sess["empty"]) if sess.get("empty") and (sd / sess["empty"]).exists() else None
+    clips = sorted(sess["clips"], key=lambda c: c.get("recorded_at", ""))
+    jobs = [{"path": str(sd / c["file"]), "out": str(out), "id": c["id"], "taps": c.get("calibration") or sess["calibration"],
+             "pitch_yards": sess.get("pitch_yards", 22.0), "empty": empty, "max_frames": max_frames} for c in clips]
+    workers = workers or max(1, os.cpu_count() or 1)
+    t0 = time.time()
+    results, sigs = [], []
+    if workers == 1:
+        done = map(process_clip, jobs)
+    else:
+        ex = ProcessPoolExecutor(max_workers=workers)
+        done = ex.map(process_clip, jobs)
+    for c, (r, s) in zip(clips, done):
+        r.update({"file": c["file"], "recorded_at": c.get("recorded_at"), "t": _t(c.get("recorded_at", "")),
+                  "view": f"view/{c['id']}.mp4", "poster": f"img/{c['id']}.jpg",
+                  "thumb_bowler": f"img/{c['id']}_bowler.jpg", "thumb_batter": f"img/{c['id']}_batter.jpg"})
+        results.append(r)
+        sigs.append(s)
+        log(f"  {c['id']}: {r['status']}" + (f", {r['ball']['speed_mph']:.0f} mph" if r.get("ball", {}).get("ok") else "")
+            + f" ({r['seconds']}s)")
+    if workers != 1:
+        ex.shutdown()
+
+    lib = (library or {}).get("players", [])
+    # bowlers: group lookalikes within the session, then suggest names
+    bsigs = [s["bowler"] for s in sigs]
+    bgroups = []
+    for k, g in enumerate(grouping.cluster(bsigs, grouping.BOWLER_SAME)):
+        gid = f"B{k + 1}"
+        msig = grouping.mean_sig([bsigs[i] for i in g])
+        for i in g:
+            results[i]["bowler_group"] = gid
+        bgroups.append({"id": gid, "clips": [results[i]["id"] for i in g],
+                        "suggest": grouping.suggest(msig, lib, "bowler")})
+    # batters: stints of consecutive clips, then group stints that look alike
+    tsigs = [s["batter"] for s in sigs]
+    stints = grouping.batter_stints(results, tsigs)
+    ssigs = [grouping.mean_sig([tsigs[i] for i in st]) for st in stints]
+    tgroups = []
+    stint_rows = []
+    for k, st in enumerate(stints):
+        sid = f"S{k + 1}"
+        for i in st:
+            results[i]["batter_stint"] = sid
+        stint_rows.append({"id": sid, "clips": [results[i]["id"] for i in st]})
+    for k, g in enumerate(grouping.cluster(ssigs, grouping.BATTER_SAME)):
+        gid = f"T{k + 1}"
+        msig = grouping.mean_sig([ssigs[i] for i in g])
+        for i in g:
+            stint_rows[i]["group"] = gid
+            for cid in stint_rows[i]["clips"]:
+                next(r for r in results if r["id"] == cid)["batter_group"] = gid
+        tgroups.append({"id": gid, "stints": [stint_rows[i]["id"] for i in g],
+                        "suggest": grouping.suggest(msig, lib, "batter")})
+
+    cam = Camera.from_taps(sess["calibration"], 720, 1280, sess.get("pitch_yards", 22.0))
+    doc = {"session": {k: sess.get(k) for k in ("id", "date", "net", "pitch_yards", "venue")},
+           "processed_at": datetime.utcnow().isoformat(timespec="seconds") + "Z",
+           "processing_seconds": round(time.time() - t0, 1),
+           "pitch_m": round(cam.pitch, 2),
+           "clips": results, "bowler_groups": bgroups, "batter_stints": stint_rows, "batter_groups": tgroups}
+    (out / "results.json").write_text(json.dumps(doc, indent=1))
+    (out / "signatures.json").write_text(json.dumps({r["id"]: s for r, s in zip(results, sigs)}))
+    log(f"{len(results)} clips in {doc['processing_seconds']}s -> {out / 'results.json'}")
+    return doc
+
+
+def learn(session_dir, library, tags):
+    """After tagging: fold each tagged player's look from this session into the library."""
+    from .people import merge
+    sd = Path(session_dir)
+    sigs = json.loads((sd / "out" / "signatures.json").read_text())
+    players = {p["id"]: p for p in library.setdefault("players", [])}
+    date = json.loads((sd / "session.json").read_text()).get("date")
+    for cid, t in tags.get("clips", {}).items():
+        s = sigs.get(cid) or {}
+        for role in ("bowler", "batter"):
+            pid = t.get(role)
+            if pid and pid in players and s.get(role):
+                p = players[pid]
+                p[f"{role}_sig"] = merge(p.get(f"{role}_sig"), s[role])
+                if date and date not in p.setdefault("seen", []):
+                    p["seen"].append(date)
+    return library

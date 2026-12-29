@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d244d">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="favicon.png">
+<title>My clips · NHCC Nets</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="bar"><a href="./" class="mark" style="text-decoration:none">NH</a><div><h1>My clips</h1><div class="sub" id="sub">Your balls from nets</div></div></header>
+<main>
+  <div id="note" class="notice hidden"></div>
+  <div id="controls" class="card hidden">
+    <label for="who">Player</label><select id="who"></select>
+    <div class="row" style="margin-top:10px">
+      <button id="fBowl" class="ghost grow">Bowling</button><button id="fBat" class="ghost grow">Batting</button>
+    </div>
+    <div id="totals" class="muted" style="margin-top:10px"></div>
+  </div>
+  <div id="list"></div>
+</main>
+<script type="module" src="js/clips.js"></script>
+</body>
+</html>
