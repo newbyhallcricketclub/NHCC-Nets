@@ -1,0 +1,432 @@
+// NHCC Nets: the club's private storage and logins (a Cloudflare Worker with an R2 bucket).
+//
+// What lives in the bucket:
+//   accounts/<hash>.json        one per email: name, role, the players it covers, privacy consent
+//   players.json                everyone who has signed up and can be tagged (names only)
+//   library.json                learned looks for name suggestions (written by processing)
+//   codes/<hash>.json           short-lived login codes
+//   sessions/<id>/...           session.json, empty.jpg, clips/, out/ (results, viewing copies), tags.json, status.json
+//   index/players/<id>.json     the clips each player is tagged in (rebuilt when tags are saved)
+//
+// Who sees what: coaches see everything. Anyone else sees a clip only when one of their
+// players (themselves, or their children) is tagged in it as bowler or batter, and the
+// clip hasn't been held back. Videos are served through short-lived signed links.
+
+const NOTICE_VERSION = 'nets-2027-v1';
+const TOKEN_DAYS = 60;
+const LINK_HOURS = 12;
+const enc = new TextEncoder();
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    const cors = corsHeaders(req, env);
+    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+    try {
+      const res = await route(req, env, url);
+      for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
+      return res;
+    } catch (e) {
+      const status = e.status || 500;
+      const body = { error: status === 500 ? 'Something went wrong' : e.message };
+      if (status === 500) console.log('error', e && e.stack || e);
+      return json(body, status, cors);
+    }
+  },
+};
+
+async function route(req, env, url) {
+  const p = url.pathname.replace(/\/+$/, '');
+  const m = req.method;
+  if (p === '' || p === '/api') return json({ ok: true, service: 'nhcc-nets' });
+
+  // ---- sign up and log in (no login needed) ----
+  if (p === '/api/signup' && m === 'POST') return signup(req, env);
+  if (p === '/api/login' && m === 'POST') return login(req, env);
+  if (p === '/api/verify' && m === 'POST') return verify(req, env);
+
+  // ---- files through signed links ----
+  if (p.startsWith('/files/') && (m === 'GET' || m === 'HEAD')) return serveFile(req, env, url);
+
+  // ---- processing (GitHub Actions), with the shared key ----
+  if (p.startsWith('/internal/')) return internal(req, env, url, p);
+
+  // ---- everything else needs a login ----
+  const me = await auth(req, env);
+  if (p === '/api/me' && m === 'GET') return json(await meView(env, me));
+  if (p === '/api/my-clips' && m === 'GET') return myClips(env, me, url);
+
+  requireCoach(me);
+  if (p === '/api/players' && m === 'GET') {
+    const pl = await getJSON(env, 'players.json', { players: [] });
+    return json({ players: pl.players.map(({ id, name, junior }) => ({ id, name, junior })) });
+  }
+  if (p === '/api/sessions' && m === 'GET') return listSessions(env);
+  const sm = p.match(/^\/api\/sessions\/([A-Za-z0-9_-]{1,64})(?:\/(.*))?$/);
+  if (sm) {
+    const [, sid, rest = ''] = sm;
+    const base = `sessions/${sid}/`;
+    if (rest === '' && m === 'PUT') {
+      const s = await req.json();
+      s.id = sid;
+      await putJSON(env, base + 'session.json', s);
+      await setStatus(env, sid, { state: 'uploading', uploaded_by: me.email });
+      return json({ ok: true });
+    }
+    if (rest === 'empty.jpg' && m === 'PUT') { await putBody(env, base + 'empty.jpg', req); return json({ ok: true }); }
+    const cm = rest.match(/^clips\/([A-Za-z0-9_-]{1,40}\.(mp4|webm|mov))$/);
+    if (cm && m === 'PUT') { await putBody(env, base + 'clips/' + cm[1], req); return json({ ok: true }); }
+    if (rest === 'process' && m === 'POST') {
+      await setStatus(env, sid, { state: 'uploaded', uploaded_at: now() });
+      return json({ ok: true, message: 'Queued for processing' });
+    }
+    if (rest === 'results' && m === 'GET') {
+      const results = await getJSON(env, base + 'out/results.json', null);
+      if (!results) throw httpError(404, 'Not processed yet');
+      const prefix = base + 'out/';
+      return json({ results, files: { base: `${url.origin}/files/${prefix}`, query: await signQuery(env, prefix, true) } });
+    }
+    if (rest === 'tags' && m === 'GET') return json(await getJSON(env, base + 'tags.json', { clips: {} }));
+    if (rest === 'tags' && m === 'PUT') return saveTags(req, env, sid, me);
+  }
+  throw httpError(404, 'Not found');
+}
+
+// ---------------- accounts ----------------
+
+async function signup(req, env) {
+  const b = await req.json().catch(() => ({}));
+  const email = cleanEmail(b.email);
+  const name = cleanName(b.name);
+  const juniors = (Array.isArray(b.juniors) ? b.juniors : []).map(cleanName).filter(Boolean).slice(0, 6);
+  if (!email) throw httpError(400, 'Please enter a valid email address');
+  if (!name) throw httpError(400, 'Please enter your name');
+  if (b.consent !== true) throw httpError(400, 'Please read and agree to the privacy notice');
+  if (!b.self && !juniors.length && roleOf(env, email) !== 'coach') throw httpError(400, 'Tick that you’ll be in the nets yourself, or add a child');
+  const h = await sha(email);
+  const key = `accounts/${h}.json`;
+  const acc = (await getJSON(env, key, null)) || { id: h.slice(0, 20), email, created: now(), players: [] };
+  acc.name = name;
+  acc.consent = { notice: NOTICE_VERSION, at: now() };
+  const pl = await getJSON(env, 'players.json', { players: [] });
+  const mine = pl.players.filter(x => x.account === acc.id);
+  const add = (pname, junior) => {
+    if (mine.some(x => x.name.toLowerCase() === pname.toLowerCase())) return;
+    const pid = 'p-' + rand(8);
+    const row = { id: pid, name: pname, junior, account: acc.id, created: now() };
+    pl.players.push(row); mine.push(row);
+  };
+  if (b.self) add(name, false);
+  for (const j of juniors) add(j, true);
+  acc.players = mine.map(x => x.id);
+  await putJSON(env, key, acc);
+  await putJSON(env, 'players.json', pl);
+  await sendCode(env, email, h, 'Your NHCC Nets sign-up code');
+  return json({ ok: true });
+}
+
+async function login(req, env) {
+  const b = await req.json().catch(() => ({}));
+  const email = cleanEmail(b.email);
+  if (!email) throw httpError(400, 'Please enter a valid email address');
+  const h = await sha(email);
+  const acc = await getJSON(env, `accounts/${h}.json`, null);
+  if (acc) await sendCode(env, email, h, 'Your NHCC Nets login code');
+  // same answer either way, so the page can't be used to check who has signed up
+  return json({ ok: true });
+}
+
+async function sendCode(env, email, h, subject) {
+  const prev = await getJSON(env, `codes/${h}.json`, null);
+  if (prev && prev.sent && Date.now() - prev.sent < 30_000) return;     // no more than one every 30 s
+  const code = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
+  await putJSON(env, `codes/${h}.json`, { h: await hmac(env, 'code', h + code), exp: Date.now() + 15 * 60_000, tries: 0, sent: Date.now() });
+  await mail(env, email, subject,
+    `Your code is ${code}\n\nIt works for 15 minutes. If you didn't ask for it, you can ignore this email.\n\nNewby Hall Cricket Club`);
+}
+
+async function verify(req, env) {
+  const b = await req.json().catch(() => ({}));
+  const email = cleanEmail(b.email);
+  const code = String(b.code || '').replace(/\D/g, '');
+  if (!email || code.length !== 6) throw httpError(400, 'Enter the 6-digit code from the email');
+  const h = await sha(email);
+  const ck = `codes/${h}.json`;
+  const c = await getJSON(env, ck, null);
+  if (!c || c.exp < Date.now() || c.tries >= 5) throw httpError(400, 'That code has expired. Ask for a new one.');
+  if (c.h !== await hmac(env, 'code', h + code)) {
+    c.tries += 1; await putJSON(env, ck, c);
+    throw httpError(400, 'That code isn’t right');
+  }
+  await env.BUCKET.delete(ck);
+  const acc = await getJSON(env, `accounts/${h}.json`, null);
+  if (!acc) throw httpError(400, 'No account for that email');
+  const exp = Date.now() + TOKEN_DAYS * 86400_000;
+  const body = b64url(JSON.stringify({ a: h, e: exp }));
+  const token = `${body}.${await hmac(env, 'token', body)}`;
+  return json({ token, me: await meView(env, { ...acc, hash: h, role: roleOf(env, acc.email) }) });
+}
+
+async function auth(req, env) {
+  const t = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+  const [body, sig] = t.split('.');
+  if (!body || !sig || sig !== await hmac(env, 'token', body)) throw httpError(401, 'Please log in');
+  const { a, e } = JSON.parse(atob(body.replace(/-/g, '+').replace(/_/g, '/')));
+  if (e < Date.now()) throw httpError(401, 'Please log in again');
+  const acc = await getJSON(env, `accounts/${a}.json`, null);
+  if (!acc) throw httpError(401, 'Please log in');
+  return { ...acc, hash: a, role: roleOf(env, acc.email) };
+}
+
+function roleOf(env, email) {
+  const coaches = String(env.COACHES || '').toLowerCase().split(/[,\s]+/).filter(Boolean);
+  return coaches.includes(email.toLowerCase()) ? 'coach' : 'player';
+}
+function requireCoach(me) { if (me.role !== 'coach') throw httpError(403, 'Only coaches can do that'); }
+
+async function meView(env, me) {
+  const pl = await getJSON(env, 'players.json', { players: [] });
+  const ids = new Set(me.players || []);
+  return { email: me.email, name: me.name, role: me.role,
+    players: pl.players.filter(x => ids.has(x.id)).map(({ id, name, junior }) => ({ id, name, junior })) };
+}
+
+// ---------------- sessions and tags ----------------
+
+async function listSessions(env) {
+  const out = [];
+  let cursor;
+  do {
+    const r = await env.BUCKET.list({ prefix: 'sessions/', delimiter: '/', cursor });
+    for (const pre of r.delimitedPrefixes || []) {
+      const id = pre.split('/')[1];
+      const st = await getJSON(env, `sessions/${id}/status.json`, {});
+      out.push({ id, ...st });
+    }
+    cursor = r.truncated ? r.cursor : undefined;
+  } while (cursor);
+  out.sort((a, b) => (b.id || '').localeCompare(a.id || ''));
+  return json(out);
+}
+
+async function setStatus(env, sid, patch) {
+  const key = `sessions/${sid}/status.json`;
+  const st = await getJSON(env, key, {});
+  Object.assign(st, patch, { updated: now() });
+  await putJSON(env, key, st);
+  return st;
+}
+
+async function saveTags(req, env, sid, me) {
+  const base = `sessions/${sid}/`;
+  const results = await getJSON(env, base + 'out/results.json', null);
+  if (!results) throw httpError(404, 'Not processed yet');
+  const body = await req.json();
+  const pl = await getJSON(env, 'players.json', { players: [] });
+  const known = new Set(pl.players.map(x => x.id));
+  const old = await getJSON(env, base + 'tags.json', { clips: {} });
+  const tags = { session: sid, tagged_at: now(), tagged_by: me.email, clips: {} };
+  for (const c of results.clips) {
+    const t = (body.clips || {})[c.id] || {};
+    tags.clips[c.id] = {
+      bowler: known.has(t.bowler) ? t.bowler : null,
+      batter: known.has(t.batter) ? t.batter : null,
+      keep: !!t.keep,          // a held-back clip (no ball found) the coach says is a real ball
+      hide: !!t.hide,          // a clip the coach says isn't a ball
+    };
+  }
+  await putJSON(env, base + 'tags.json', tags);
+  await setStatus(env, sid, { tags_at: now() });
+  // rebuild the per-player index for everyone tagged in this session, before or after
+  const touched = new Set();
+  for (const t of [...Object.values(old.clips || {}), ...Object.values(tags.clips)]) {
+    if (t.bowler) touched.add(t.bowler);
+    if (t.batter) touched.add(t.batter);
+  }
+  const sess = results.session || {};
+  for (const pid of touched) {
+    const key = `index/players/${pid}.json`;
+    const idx = await getJSON(env, key, { clips: [] });
+    idx.clips = idx.clips.filter(e => e.session !== sid);
+    for (const c of results.clips) {
+      const t = tags.clips[c.id];
+      const visible = (!c.hidden || t.keep) && !t.hide;
+      if (!visible) continue;
+      for (const role of ['bowler', 'batter']) {
+        if (t[role] !== pid) continue;
+        idx.clips.push({ session: sid, clip: c.id, role, net: sess.net || '', date: sess.date || '',
+          recorded_at: c.recorded_at, view: c.view, poster: c.poster,
+          ball: c.ball && c.ball.ok ? { speed_mph: c.ball.speed_mph, speed_kmh: c.ball.speed_kmh, bounce: c.ball.bounce,
+            full_toss: c.ball.full_toss } : null, pitch_m: results.pitch_m });
+      }
+    }
+    await putJSON(env, key, idx);
+  }
+  return json({ ok: true, tagged: Object.values(tags.clips).filter(t => t.bowler || t.batter).length });
+}
+
+async function myClips(env, me, url) {
+  const pl = await getJSON(env, 'players.json', { players: [] });
+  const mine = pl.players.filter(x => (me.players || []).includes(x.id));
+  const out = [];
+  for (const p of mine) {
+    const idx = await getJSON(env, `index/players/${p.id}.json`, { clips: [] });
+    for (const e of idx.clips) {
+      const pre = `sessions/${e.session}/out/`;
+      out.push({ ...e, player: p.id, player_name: p.name,
+        view_url: `${url.origin}/files/${pre}${e.view}?${await signQuery(env, pre + e.view)}`,
+        poster_url: `${url.origin}/files/${pre}${e.poster}?${await signQuery(env, pre + e.poster)}` });
+    }
+  }
+  out.sort((a, b) => (b.recorded_at || '').localeCompare(a.recorded_at || ''));
+  return json({ players: mine.map(({ id, name, junior }) => ({ id, name, junior })), clips: out });
+}
+
+// ---------------- files ----------------
+
+async function signQuery(env, keyOrPrefix, isPrefix = false) {
+  const e = Date.now() + LINK_HOURS * 3600_000;
+  const what = (isPrefix ? 'p:' : 'k:') + keyOrPrefix;
+  const s = await hmac(env, 'file', `${what}|${e}`);
+  return isPrefix ? `p=${encodeURIComponent(keyOrPrefix)}&e=${e}&s=${s}` : `e=${e}&s=${s}`;
+}
+
+async function serveFile(req, env, url) {
+  const key = decodeURIComponent(url.pathname.slice('/files/'.length));
+  if (key.includes('..')) throw httpError(400, 'Bad path');
+  const e = Number(url.searchParams.get('e') || 0), s = url.searchParams.get('s') || '';
+  const pre = url.searchParams.get('p');
+  if (!e || e < Date.now()) throw httpError(403, 'Link expired');
+  const what = pre ? 'p:' + pre : 'k:' + key;
+  if (pre && !key.startsWith(pre)) throw httpError(403, 'Not allowed');
+  if (s !== await hmac(env, 'file', `${what}|${e}`)) throw httpError(403, 'Not allowed');
+  // videos need byte ranges to play on iPhones
+  const range = parseRange(req.headers.get('Range'));
+  const obj = await env.BUCKET.get(key, range ? { range } : undefined);
+  if (!obj) throw httpError(404, 'Not found');
+  const h = new Headers();
+  h.set('Content-Type', obj.httpMetadata && obj.httpMetadata.contentType || typeFor(key));
+  h.set('Cache-Control', 'private, max-age=3600');
+  h.set('Accept-Ranges', 'bytes');
+  if (range && obj.range) {
+    const start = obj.range.offset, len = obj.range.length;
+    h.set('Content-Range', `bytes ${start}-${start + len - 1}/${obj.size}`);
+    h.set('Content-Length', String(len));
+    return new Response(req.method === 'HEAD' ? null : obj.body, { status: 206, headers: h });
+  }
+  h.set('Content-Length', String(obj.size));
+  return new Response(req.method === 'HEAD' ? null : obj.body, { status: 200, headers: h });
+}
+
+function parseRange(r) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(r || '');
+  if (!m) return null;
+  if (m[1] === '' && m[2] !== '') return { suffix: Number(m[2]) };
+  const offset = Number(m[1]);
+  return m[2] === '' ? { offset } : { offset, length: Number(m[2]) - offset + 1 };
+}
+
+// ---------------- processing (GitHub Actions) ----------------
+
+async function internal(req, env, url, p) {
+  const key = req.headers.get('X-Nets-Key') || '';
+  if (!key || key !== await hmac(env, 'process', 'v1')) throw httpError(401, 'No');
+  if (p === '/internal/pending') {
+    const sessions = JSON.parse(await (await listSessions(env)).text());
+    return json({
+      process: sessions.filter(s => s.state === 'uploaded').map(s => s.id),
+      learn: sessions.filter(s => s.tags_at && (!s.learned_at || s.learned_at < s.tags_at)).map(s => s.id),
+    });
+  }
+  if (p === '/internal/list') {
+    const prefix = url.searchParams.get('prefix') || '';
+    const keys = [];
+    let cursor;
+    do {
+      const r = await env.BUCKET.list({ prefix, cursor });
+      for (const o of r.objects) keys.push({ key: o.key, size: o.size });
+      cursor = r.truncated ? r.cursor : undefined;
+    } while (cursor);
+    return json(keys);
+  }
+  if (p === '/internal/file') {
+    const k = url.searchParams.get('key') || '';
+    if (!k || k.includes('..')) throw httpError(400, 'Bad key');
+    if (req.method === 'GET') {
+      const obj = await env.BUCKET.get(k);
+      if (!obj) throw httpError(404, 'Not found');
+      return new Response(obj.body, { headers: { 'Content-Type': typeFor(k) } });
+    }
+    if (req.method === 'PUT') { await putBody(env, k, req); return json({ ok: true }); }
+  }
+  if (p === '/internal/status' && req.method === 'POST') {
+    const sid = url.searchParams.get('id') || '';
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(sid)) throw httpError(400, 'Bad id');
+    return json(await setStatus(env, sid, await req.json()));
+  }
+  throw httpError(404, 'Not found');
+}
+
+// ---------------- helpers ----------------
+
+function corsHeaders(req, env) {
+  const origin = req.headers.get('Origin') || '';
+  const allowed = String(env.APP_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
+  const ok = allowed.includes(origin) || /^http:\/\/localhost(:\d+)?$/.test(origin);
+  return ok ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET,PUT,POST,OPTIONS',
+    'Access-Control-Allow-Headers': 'Authorization,Content-Type,Range', 'Access-Control-Max-Age': '86400', Vary: 'Origin' } : {};
+}
+
+function json(obj, status = 200, extra = {}) {
+  return new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json', ...extra } });
+}
+function httpError(status, message) { const e = new Error(message); e.status = status; return e; }
+const now = () => new Date().toISOString();
+
+async function getJSON(env, key, fallback) {
+  const o = await env.BUCKET.get(key);
+  return o ? o.json() : fallback;
+}
+function putJSON(env, key, obj) {
+  return env.BUCKET.put(key, JSON.stringify(obj), { httpMetadata: { contentType: 'application/json' } });
+}
+function putBody(env, key, req) {
+  return env.BUCKET.put(key, req.body, { httpMetadata: { contentType: req.headers.get('Content-Type') || typeFor(key) } });
+}
+function typeFor(k) {
+  if (k.endsWith('.mp4')) return 'video/mp4';
+  if (k.endsWith('.webm')) return 'video/webm';
+  if (k.endsWith('.jpg')) return 'image/jpeg';
+  if (k.endsWith('.json')) return 'application/json';
+  return 'application/octet-stream';
+}
+
+function cleanEmail(e) {
+  e = String(e || '').trim().toLowerCase();
+  return /^[^\s@]{1,64}@[^\s@]{1,255}\.[a-z]{2,}$/.test(e) ? e : null;
+}
+function cleanName(n) { return String(n || '').replace(/\s+/g, ' ').trim().slice(0, 60) || null; }
+function rand(n) { return Array.from(crypto.getRandomValues(new Uint8Array(n)), b => (b % 36).toString(36)).join(''); }
+function b64url(s) { return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+function hex(buf) { return Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join(''); }
+async function sha(s) { return hex(await crypto.subtle.digest('SHA-256', enc.encode(s))); }
+
+const keyCache = {};
+async function hmac(env, label, data) {
+  if (!env.NETS_SECRET) throw new Error('NETS_SECRET not set');
+  const ck = label;
+  if (!keyCache[ck]) {
+    const base = await crypto.subtle.importKey('raw', enc.encode(env.NETS_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const derived = await crypto.subtle.sign('HMAC', base, enc.encode('nhcc-nets:' + label));
+    keyCache[ck] = await crypto.subtle.importKey('raw', derived, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  }
+  return hex(await crypto.subtle.sign('HMAC', keyCache[ck], enc.encode(data)));
+}
+
+async function mail(env, to, subject, text) {
+  if (!env.MAIL_URL) { console.log(`[mail not configured] to=${to} subject=${subject} text=${text}`); return; }
+  const r = await fetch(env.MAIL_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ secret: env.MAIL_KEY, to, subject, text }) });
+  const t = (await r.text()).trim();
+  if (!r.ok || t !== 'ok') { console.log('mail relay said', r.status, t.slice(0, 100)); throw httpError(502, 'Couldn’t send the email. Try again in a minute.'); }
+}

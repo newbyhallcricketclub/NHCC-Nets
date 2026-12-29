@@ -1,0 +1,16 @@
+name = "nhcc-nets"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+APP_ORIGINS = "https://newbyhallcricketclub.github.io"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "nhcc-nets"
+
+# Secrets (set by the deploy workflow from the GitHub repository's secrets):
+#   NETS_SECRET  long random string shared with the processing workflow
+#   COACHES      email addresses that can upload and tag, separated by commas
+#   MAIL_URL     the club Gmail's mail script web app address
+#   MAIL_KEY     shared with that script so only this service can send through it

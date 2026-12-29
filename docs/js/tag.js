@@ -1,32 +1,39 @@
-import { data, localMode } from './data.js';
+import { data, localMode, fileUrl } from './data.js';
+import { me, loginForm, whoBar } from './auth.js';
 
 const $ = id => document.getElementById(id);
-let R = null, L = { players: [] }, sessionId = null, base = '';
-const choice = { bowlerGroup: {}, stint: {}, clipBowler: {} };   // id -> player id
-const outOfGroup = new Set();                                     // clip ids pulled out of their bowler group
+let R = null, L = { players: [] }, sessionId = null;
+const choice = { bowlerGroup: {}, stint: {}, clipBowler: {}, clipBatter: {} };   // -> player id
+const outOfGroup = new Set();     // shown clips pulled out of their bowler group
+const keep = new Set();           // held-back clips (no ball found) that were real balls
+const hide = new Set();           // shown clips that weren't balls
 
 init();
 
 async function init() {
-  if (localMode && !new URLSearchParams(location.search).get('src')) {
-    note("The club's private storage isn't set up yet, so there are no sessions to tag. This page will list them once uploads are switched on.");
-    return;
+  if (!localMode) {
+    let m = await me();
+    if (!m) m = await loginForm($('login'), { title: 'Coach log in', note: 'Tagging is for club coaches.' });
+    if (m.role !== 'coach') { note('Only club coaches can tag sessions. If you should be able to, ask the club to add your email.'); return; }
+    $('login').appendChild(whoBar(m));
   }
   try {
     const sessions = await data.sessions();
-    if (!sessions.length) { note('No processed sessions yet.'); return; }
-    if (sessions.length > 1) {
-      $('pick').classList.remove('hidden');
-      for (const s of sessions) {
-        const o = document.createElement('option');
-        o.value = s.id; o.textContent = `${s.net || ''} ${s.date || s.id}`.trim();
-        $('sess').appendChild(o);
-      }
-      $('sess').onchange = () => load($('sess').value);
+    const ready = sessions.filter(s => s.state === 'ready' || localMode);
+    const waiting = sessions.filter(s => s.state && s.state !== 'ready');
+    if (waiting.length) note(waiting.map(s => `${s.id}: ${({ uploading: 'still uploading', uploaded: 'waiting to be processed', processing: 'being processed', failed: 'processing failed' })[s.state] || s.state}`).join(' · '));
+    if (!ready.length) { if (!waiting.length) note('No sessions yet.'); return; }
+    $('pick').classList.remove('hidden');
+    for (const s of ready) {
+      const o = document.createElement('option');
+      o.value = s.id;
+      o.textContent = `${s.id}${s.tags_at ? ' (tagged)' : ''}${s.balls != null ? ` · ${s.balls} balls` : ''}`;
+      $('sess').appendChild(o);
     }
+    $('sess').onchange = () => load($('sess').value);
     L = await data.players();
     L.players = L.players || [];
-    await load(sessions[0].id);
+    await load(ready[0].id);
   } catch (e) { note(`Couldn't load: ${e.message}`, true); }
 }
 
@@ -35,27 +42,26 @@ function note(t, err) { const n = $('note'); n.textContent = t; n.classList.remo
 async function load(id) {
   sessionId = id;
   R = await data.results(id);
-  base = data.base(id);
   const saved = await data.tags(id);
   for (const k in choice) choice[k] = {};
-  outOfGroup.clear();
-  // start from saved tags if there are any
+  [outOfGroup, keep, hide].forEach(s => s.clear());
   for (const c of R.clips) {
-    const t = saved.clips && saved.clips[c.id];
+    const t = (saved.clips || {})[c.id];
     if (!t) continue;
+    if (t.keep) keep.add(c.id);
+    if (t.hide) { hide.add(c.id); outOfGroup.add(c.id); }
     if (t.bowler) choice.clipBowler[c.id] = t.bowler;
-    if (t.batter && c.batter_stint) choice.stint[c.batter_stint] = t.batter;
+    if (t.batter) { if (c.batter_stint && !c.hidden) choice.stint[c.batter_stint] = t.batter; else choice.clipBatter[c.id] = t.batter; }
   }
   for (const g of R.bowler_groups) {
-    const picks = new Set(g.clips.map(cid => choice.clipBowler[cid]).filter(Boolean));
-    if (picks.size === 1) { choice.bowlerGroup[g.id] = [...picks][0]; g.clips.forEach(cid => delete choice.clipBowler[cid]); }
+    const picks = new Set(g.clips.filter(cid => !outOfGroup.has(cid)).map(cid => choice.clipBowler[cid]).filter(Boolean));
+    if (picks.size === 1) choice.bowlerGroup[g.id] = [...picks][0];
     else if (picks.size > 1) g.clips.forEach(cid => outOfGroup.add(cid));
     else if (g.suggest[0] && g.suggest[0].confidence === 'high') choice.bowlerGroup[g.id] = g.suggest[0].player;
   }
-  const stintGroup = Object.fromEntries(R.batter_stints.map(s => [s.id, s.group]));
   for (const s of R.batter_stints) {
     if (choice.stint[s.id]) continue;
-    const g = R.batter_groups.find(x => x.id === stintGroup[s.id]);
+    const g = R.batter_groups.find(x => x.id === s.group);
     if (g && g.suggest[0] && g.suggest[0].confidence === 'high') choice.stint[s.id] = g.suggest[0].player;
   }
   const s = R.session || {};
@@ -65,33 +71,24 @@ async function load(id) {
 
 const clipById = id => R.clips.find(c => c.id === id);
 const speed = c => (c.ball && c.ball.ok ? `${Math.round(c.ball.speed_mph)} mph` : '');
+const known = id => L.players.some(p => p.id === id);
 
 function playerSelect(current, onPick) {
   const sel = document.createElement('select');
-  const opts = [['', 'Choose a player…'], ...L.players.slice().sort((a, b) => a.name.localeCompare(b.name)).map(p => [p.id, p.name]), ['__new', '+ New player…']];
+  const opts = [['', 'Not signed up / not sure'], ...L.players.slice().sort((a, b) => a.name.localeCompare(b.name)).map(p => [p.id, p.name + (p.junior ? ' (junior)' : '')])];
   for (const [v, t] of opts) { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.appendChild(o); }
-  sel.value = current || '';
-  sel.onchange = () => {
-    if (sel.value === '__new') {
-      const name = (prompt('New player name') || '').trim();
-      if (!name) { sel.value = current || ''; return; }
-      const id = 'p-' + Math.random().toString(36).slice(2, 9);
-      L.players.push({ id, name });
-      onPick(id);
-    } else onPick(sel.value || null);
-    render();
-  };
+  sel.value = current && known(current) ? current : '';
+  sel.onchange = () => { onPick(sel.value || null); render(); };
   return sel;
 }
 
 function suggestions(list, apply) {
   const box = document.createElement('div');
   box.className = 'suggest';
-  for (const s of (list || []).slice(0, 2)) {
+  for (const s of (list || []).filter(s => known(s.player)).slice(0, 2)) {
     const b = document.createElement('button');
     b.className = s.confidence === 'high' ? 'yellow' : 'ghost';
     b.textContent = `${s.name}?`;
-    b.title = `match ${(1 - s.distance).toFixed(2)}, ${s.confidence}`;
     b.onclick = () => { apply(s.player); render(); };
     box.appendChild(b);
   }
@@ -102,72 +99,57 @@ function thumb(src, caption, cls, onclick) {
   const f = document.createElement('figure');
   if (cls) f.className = cls;
   const img = document.createElement('img');
-  img.loading = 'lazy'; img.src = base + src; img.alt = '';
+  img.loading = 'lazy'; img.src = fileUrl(src); img.alt = '';
   const fc = document.createElement('figcaption'); fc.textContent = caption;
   f.append(img, fc);
   if (onclick) { f.style.cursor = 'pointer'; f.onclick = onclick; }
   return f;
 }
 
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; }
+
 function render() {
-  const n = R.clips.length, ok = R.clips.filter(c => c.ball && c.ball.ok).length;
+  const shown = R.clips.filter(c => !c.hidden), held = R.clips.filter(c => c.hidden);
+  const ok = R.clips.filter(c => c.ball && c.ball.ok).length;
   $('summary').classList.remove('hidden');
   $('summary').innerHTML = '';
-  const h = document.createElement('div');
-  h.innerHTML = `<b></b><div class="muted"></div>`;
-  h.querySelector('b').textContent = `${n} clips · speed and bounce for ${ok}`;
-  h.querySelector('.muted').textContent = 'Check each group is one person and pick their name. Tap a picture that belongs to someone else to take it out of the group.';
-  $('summary').appendChild(h);
+  $('summary').append(el('b', '', `${shown.length} balls · speed and bounce for ${ok}`),
+    el('div', 'muted', 'Check each group is one person and pick their name. Tap a picture that belongs to someone else, or isn’t a ball, to take it out of the group. Only people who’ve signed up can be named.'));
 
-  const bw = $('bowlers'); bw.innerHTML = '<h2 style="font-size:16px">Bowlers</h2>';
+  const bw = $('bowlers'); bw.innerHTML = ''; bw.appendChild(el('h2', '', 'Bowlers')); bw.lastChild.style.fontSize = '16px';
   for (const g of R.bowler_groups) {
     const inGroup = g.clips.filter(cid => !outOfGroup.has(cid));
     if (!inGroup.length) continue;
-    const div = document.createElement('div'); div.className = 'group';
-    const t = document.createElement('div'); t.className = 'row';
-    t.innerHTML = `<b class="grow"></b>`;
-    t.querySelector('b').textContent = `${inGroup.length} ball${inGroup.length > 1 ? 's' : ''}`;
-    if (choice.bowlerGroup[g.id]) { const p = document.createElement('span'); p.className = 'pill ok'; p.textContent = 'named'; t.appendChild(p); }
+    const div = el('div', 'group');
+    const t = el('div', 'row'); t.appendChild(el('b', 'grow', `${inGroup.length} ball${inGroup.length > 1 ? 's' : ''}`));
+    if (choice.bowlerGroup[g.id]) t.appendChild(el('span', 'pill ok', 'named'));
     div.appendChild(t);
-    const th = document.createElement('div'); th.className = 'thumbs';
-    for (const cid of inGroup) {
-      const c = clipById(cid);
-      th.appendChild(thumb(c.thumb_bowler, speed(c), '', () => { outOfGroup.add(cid); render(); }));
-    }
+    const th = el('div', 'thumbs');
+    for (const cid of inGroup) { const c = clipById(cid); th.appendChild(thumb(c.thumb_bowler, speed(c), '', () => { outOfGroup.add(cid); render(); })); }
     div.appendChild(th);
     if (!choice.bowlerGroup[g.id]) div.appendChild(suggestions(g.suggest, pid => { choice.bowlerGroup[g.id] = pid; }));
     div.appendChild(playerSelect(choice.bowlerGroup[g.id], pid => { choice.bowlerGroup[g.id] = pid; }));
     bw.appendChild(div);
   }
-  const odd = R.clips.filter(c => outOfGroup.has(c.id));
+  const odd = shown.filter(c => outOfGroup.has(c.id));
   if (odd.length) {
-    const h2 = document.createElement('h3'); h2.textContent = 'Taken out of a group'; h2.style.fontSize = '15px'; bw.appendChild(h2);
-    for (const c of odd) {
-      const div = document.createElement('div'); div.className = 'group row';
-      const th = document.createElement('div'); th.className = 'thumbs';
-      th.appendChild(thumb(c.thumb_bowler, speed(c), 'out', () => { outOfGroup.delete(c.id); delete choice.clipBowler[c.id]; render(); }));
-      const right = document.createElement('div'); right.className = 'grow';
-      right.appendChild(playerSelect(choice.clipBowler[c.id], pid => { choice.clipBowler[c.id] = pid; }));
-      const m = document.createElement('div'); m.className = 'muted'; m.textContent = 'Tap the picture to put it back.'; right.appendChild(m);
-      div.append(th, right); bw.appendChild(div);
-    }
+    bw.appendChild(el('h3', '', 'Taken out of a group')); bw.lastChild.style.fontSize = '15px';
+    for (const c of odd) bw.appendChild(singleClip(c, { bowlerPicker: true, batterFromStint: true, hideBox: true,
+      back: () => { outOfGroup.delete(c.id); hide.delete(c.id); delete choice.clipBowler[c.id]; render(); } }));
   }
 
-  const bt = $('batters'); bt.innerHTML = '<h2 style="font-size:16px">Batters</h2>';
-  const groupOf = Object.fromEntries(R.batter_stints.map(s => [s.id, s.group]));
+  const bt = $('batters'); bt.innerHTML = ''; bt.appendChild(el('h2', '', 'Batters')); bt.lastChild.style.fontSize = '16px';
   R.batter_stints.forEach((s, k) => {
-    const div = document.createElement('div'); div.className = 'group';
-    const t = document.createElement('div'); t.className = 'row';
-    t.innerHTML = `<b class="grow"></b>`;
-    t.querySelector('b').textContent = `Batting stint ${k + 1} · ${s.clips.length} ball${s.clips.length > 1 ? 's' : ''}`;
-    div.appendChild(t);
-    const th = document.createElement('div'); th.className = 'thumbs';
-    for (const cid of s.clips.slice(0, 8)) { const c = clipById(cid); th.appendChild(thumb(c.thumb_batter, speed(c))); }
+    const clips = s.clips.filter(cid => !hide.has(cid));
+    if (!clips.length) return;
+    const div = el('div', 'group');
+    div.appendChild(el('b', '', `Batting stint ${k + 1} · ${clips.length} ball${clips.length > 1 ? 's' : ''}`));
+    const th = el('div', 'thumbs');
+    for (const cid of clips.slice(0, 8)) { const c = clipById(cid); th.appendChild(thumb(c.thumb_batter, speed(c))); }
     div.appendChild(th);
-    const g = R.batter_groups.find(x => x.id === groupOf[s.id]);
+    const g = R.batter_groups.find(x => x.id === s.group);
     const pick = pid => {
       choice.stint[s.id] = pid;
-      // same-looking stints later in the session get the same name if they're still blank
       for (const o of R.batter_stints) if (o.group === s.group && !choice.stint[o.id]) choice.stint[o.id] = pid;
     };
     if (!choice.stint[s.id] && g) div.appendChild(suggestions(g.suggest, pick));
@@ -175,27 +157,68 @@ function render() {
     bt.appendChild(div);
   });
 
+  const hb = $('held'); hb.innerHTML = '';
+  if (held.length) {
+    const d = el('details', 'group');
+    const sm = el('summary', '', `No ball found (${held.length}): batters walking in, people walking past. Open to keep any that were real balls.`);
+    sm.style.cursor = 'pointer';
+    d.appendChild(sm);
+    d.open = held.some(c => keep.has(c.id));
+    const th = el('div', 'thumbs'); th.style.marginTop = '10px';
+    for (const c of held) {
+      if (keep.has(c.id)) continue;
+      th.appendChild(thumb(c.poster, 'keep?', '', () => { keep.add(c.id); render(); }));
+    }
+    d.appendChild(th);
+    for (const c of held.filter(c => keep.has(c.id))) d.appendChild(singleClip(c, { bowlerPicker: true, batterPicker: true,
+      back: () => { keep.delete(c.id); delete choice.clipBowler[c.id]; delete choice.clipBatter[c.id]; render(); }, poster: true }));
+    hb.appendChild(d);
+  }
+
   const tags = buildTags();
-  const missing = R.clips.filter(c => !tags.clips[c.id] || !tags.clips[c.id].bowler || !tags.clips[c.id].batter).length;
+  const shownNow = R.clips.filter(c => (!c.hidden || keep.has(c.id)) && !hide.has(c.id));
+  const missing = shownNow.filter(c => !tags.clips[c.id].bowler && !tags.clips[c.id].batter).length;
   $('savebar').classList.remove('hidden');
-  $('left').textContent = missing ? `${missing} clip${missing > 1 ? 's' : ''} still need a name` : 'Everything named';
+  $('left').textContent = missing ? `${missing} ball${missing > 1 ? 's' : ''} with nobody named (they’ll be kept but no one can watch them)` : 'Every ball has someone named';
+}
+
+function singleClip(c, o) {
+  const div = el('div', 'group row');
+  const th = el('div', 'thumbs');
+  th.appendChild(thumb(o.poster ? c.poster : c.thumb_bowler, speed(c), 'out', o.back));
+  const right = el('div', 'grow');
+  if (o.bowlerPicker) { right.appendChild(el('div', 'muted', 'Bowler')); right.appendChild(playerSelect(choice.clipBowler[c.id], pid => { choice.clipBowler[c.id] = pid; })); }
+  if (o.batterPicker) { right.appendChild(el('div', 'muted', 'Batter')); right.appendChild(playerSelect(choice.clipBatter[c.id], pid => { choice.clipBatter[c.id] = pid; })); }
+  if (o.hideBox) {
+    const lab = el('label', ''); lab.style.cssText = 'display:flex;gap:8px;align-items:center;font-weight:500';
+    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = hide.has(c.id); cb.style.cssText = 'width:20px;height:20px';
+    cb.onchange = () => { cb.checked ? hide.add(c.id) : hide.delete(c.id); render(); };
+    lab.append(cb, document.createTextNode('Not a ball (hide it)'));
+    right.appendChild(lab);
+  }
+  right.appendChild(el('div', 'muted', 'Tap the picture to put it back.'));
+  div.append(th, right);
+  return div;
 }
 
 function buildTags() {
   const clips = {};
   for (const c of R.clips) {
-    let bowler = null;
-    if (outOfGroup.has(c.id)) bowler = choice.clipBowler[c.id] || null;
-    else if (c.bowler_group) bowler = choice.bowlerGroup[c.bowler_group] || null;
-    const batter = c.batter_stint ? choice.stint[c.batter_stint] || null : null;
-    clips[c.id] = { bowler, batter };
+    let bowler = null, batter = null;
+    if (c.hidden) {
+      if (keep.has(c.id)) { bowler = choice.clipBowler[c.id] || null; batter = choice.clipBatter[c.id] || null; }
+    } else {
+      bowler = outOfGroup.has(c.id) ? choice.clipBowler[c.id] || null : (c.bowler_group ? choice.bowlerGroup[c.bowler_group] || null : null);
+      batter = c.batter_stint ? choice.stint[c.batter_stint] || null : null;
+    }
+    clips[c.id] = { bowler, batter, keep: keep.has(c.id), hide: hide.has(c.id) };
   }
-  return { session: sessionId, tagged_at: new Date().toISOString(), clips };
+  return { session: sessionId, clips };
 }
 
 $('save').onclick = async () => {
   $('save').disabled = true;
-  try { $('saved').textContent = await data.saveTags(sessionId, buildTags(), L); }
+  try { $('saved').textContent = await data.saveTags(sessionId, buildTags()); }
   catch (e) { $('saved').textContent = `Couldn't save: ${e.message}`; }
   $('save').disabled = false;
 };

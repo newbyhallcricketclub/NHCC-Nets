@@ -1,6 +1,7 @@
 import { store } from './store.js';
 import { BowlerTrigger } from './trigger.js';
-import { API_BASE, CLIP_SECONDS, PITCH_OPTIONS } from './config.js';
+import { CLIP_SECONDS, PITCH_OPTIONS } from './config.js';
+import { api, me, loginForm } from './auth.js';
 
 const $ = id => document.getElementById(id);
 const POINTS = [
@@ -208,6 +209,7 @@ function startRecording() {
     onConfirm: () => {},
     onAbort: () => abortClip(),
   });
+
   setStatus();
   loopOn = true;
   frameLoop();
@@ -220,9 +222,18 @@ function setStatus() {
   $('count').textContent = clipCount;
 }
 
+let lastFed = 0;
 function frameLoop() {
   if (!loopOn) return;
   const v = $('video');
+  // look about 30 times a second whatever the camera's frame rate, so the trigger behaves
+  // the same on 30 and 60 frames-a-second phones
+  const tNow = performance.now();
+  if (tNow - lastFed < 30) {
+    if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(frameLoop); else setTimeout(frameLoop, 10);
+    return;
+  }
+  lastFed = tNow;
   const portrait = v.videoHeight >= v.videoWidth;
   const w = portrait ? 72 : 128, h = portrait ? 128 : 72;
   if (small.width !== w) { small.width = w; small.height = h; }
@@ -266,7 +277,8 @@ async function saveClip() {
   const r = rec;
   rec = null;
   trigger && trigger.clipEnded(performance.now() / 1000);
-  if (recAbort || !recChunks.length) { setStatus(); return; }
+  // nothing kept for a false start, or a scrap cut off by ending the session
+  if (recAbort || !recChunks.length || Date.now() - recStart < 1200) { setStatus(); return; }
   const type = r.mimeType || recChunks[0].type || 'video/mp4';
   const blob = new Blob(recChunks, { type });
   clipCount += 1;
@@ -316,7 +328,7 @@ async function openExport(id) {
   const mb = exClips.reduce((t, c) => t + c.size, 0) / 1e6;
   $('exSub').textContent = `${exClips.length} clips · ${mb.toFixed(0)} MB`;
   const left = exClips.filter(c => !c.uploaded).length;
-  if (!API_BASE) {
+  if (!api()) {
     $('upNote').textContent = "Uploading isn't switched on yet. Your clips are safe on this phone until it is.";
     $('upload').disabled = true;
   } else {
@@ -368,9 +380,15 @@ $('shareNext').onclick = async () => {
 };
 
 $('upload').onclick = async () => {
-  const token = localStorage.getItem('nets-token') || '';
-  const H = { Authorization: `Bearer ${token}` };
-  const base = `${API_BASE}/api/sessions/${encodeURIComponent(exSession.id)}`;
+  let m = await me();
+  if (!m) {
+    $('upload').classList.add('hidden');
+    m = await loginForm($('upLogin'), { title: 'Coach log in', note: 'Uploading is for club coaches.' });
+    $('upload').classList.remove('hidden');
+  }
+  if (m.role !== 'coach') { $('upProg').textContent = 'Only club coaches can upload. Ask the club to add your email.'; return; }
+  const H = { Authorization: `Bearer ${localStorage.getItem('nets-token') || ''}` };
+  const base = `${api()}/api/sessions/${encodeURIComponent(exSession.id)}`;
   $('upload').disabled = true;
   try {
     let r = await fetch(base, { method: 'PUT', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify(sessionFile(exSession)) });
