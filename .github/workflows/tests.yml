@@ -1,0 +1,17 @@
+name: Tests
+on:
+  pull_request:
+    paths: ["processing/**"]
+  push:
+    branches: [main]
+    paths: ["processing/**"]
+jobs:
+  flight:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r processing/requirements.txt
+      - run: python processing/tests/test_flight.py

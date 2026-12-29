@@ -1,0 +1,110 @@
+"""Fitting the ball's 3D flight to its sightings, to get speed, release and bounce.
+
+The fit models gravity and air drag and projects the flight through the camera
+model, so speed comes from the real distance the ball covers after it leaves the
+hand, wherever the bowler lets go."""
+import math
+import numpy as np
+from scipy.optimize import least_squares
+
+G = 9.81
+KD = 0.5 * 1.225 * 0.47 * math.pi * 0.036 ** 2 / 0.156   # drag factor of a cricket ball (1/m)
+DT = 0.004
+
+
+def _fly(p, times):
+    """Integrate from state p at t=0 to each time in `times` (sorted). Pure Python for speed."""
+    X, Y, D, vx, vy, vd = p
+    out = []
+    t = 0.0
+    for tt in times:
+        while t < tt - 1e-9:
+            h = min(DT, tt - t)
+            sp = math.sqrt(vx * vx + vy * vy + vd * vd)
+            ax, ay, ad = -KD * sp * vx, -KD * sp * vy - G, -KD * sp * vd
+            X += vx * h + 0.5 * ax * h * h
+            Y += vy * h + 0.5 * ay * h * h
+            D += vd * h + 0.5 * ad * h * h
+            vx += ax * h; vy += ay * h; vd += ad * h
+            t += h
+        out.append((X, Y, D))
+    return np.array(out)
+
+
+def _to_ground(p, max_t=3.0):
+    X, Y, D, vx, vy, vd = p
+    t = 0.0
+    h = 0.001
+    while Y > 0 and t < max_t:
+        sp = math.sqrt(vx * vx + vy * vy + vd * vd)
+        ax, ay, ad = -KD * sp * vx, -KD * sp * vy - G, -KD * sp * vd
+        X += vx * h; Y += vy * h; D += vd * h
+        vx += ax * h; vy += ay * h; vd += ad * h
+        t += h
+    return X, D, t, math.sqrt(vx * vx + vy * vy + vd * vd)
+
+
+def cut_at_bounce(path):
+    """Keep sightings up to the bounce: the image y peaks, then turns back up."""
+    ys = [p[2] for p in path]
+    for i in range(3, len(ys) - 3):
+        if ys[i] >= max(ys[:i]) and ys[i] - ys[i + 3] > 6:
+            return path[:i + 1], True
+    return path, False
+
+
+def fit(cam, path, ts):
+    """Returns a dict of results, or None if there isn't enough of the flight."""
+    pre, saw_bounce = cut_at_bounce(path)
+    if len(pre) < 8:
+        return None
+    pts = np.array([[p[1], p[2]] for p in pre])
+    fr = [p[0] for p in pre]
+    t = np.array([ts[i] for i in fr])
+    t = t - t[0]
+    dts = np.diff(np.asarray(ts, float))
+    frame_dt = float(np.median(dts[dts > 0])) if np.any(dts > 0) else 1 / 60
+
+    def res(p):
+        xyz = _fly(p, t)
+        u, v = cam.project(xyz[:, 0], xyz[:, 1], xyz[:, 2])
+        r = np.concatenate([u - pts[:, 0], v - pts[:, 1]]) / 2.0
+        # Priors: the front foot lands at the popping crease, so the ball leaves the hand
+        # about 1.4 m past the stumps and is usually first picked up a couple of frames later;
+        # and it leaves the hand roughly at head-and-arm height.
+        prior = [(p[2] - (1.4 + p[5] * 2 * frame_dt)) / 0.8, (p[1] - 1.9) / 0.5]
+        return np.concatenate([r, prior])
+
+    best = None
+    for d0 in (1.5, 3.0):
+        for sp in (17.0, 28.0):
+            r = least_squares(res, [0.0, 1.9, d0, 0.0, 0.0, sp], loss="soft_l1", f_scale=2.0,
+                              max_nfev=300)
+            if best is None or r.cost < best.cost:
+                best = r
+    p = best.x
+    speed = float(np.linalg.norm(p[3:]))
+    bx, bd, tb, sp_bounce = _to_ground(p)
+    rms = float(np.sqrt(np.mean((res(p)[:-2] * 2.0) ** 2)))
+    # average speed from first sighting to the bounce, over the real distance
+    xyz0 = (p[0], p[1], p[2])
+    dist = math.sqrt((bx - xyz0[0]) ** 2 + xyz0[1] ** 2 + (bd - xyz0[2]) ** 2)
+    avg = dist / tb if tb > 0 else None
+    ok = (15 / 2.237 < speed < 100 / 2.237 and 2.0 < bd < cam.pitch + 1.5
+          and 0.6 < p[1] < 3.2 and rms < 6.0)
+    bu, bv = cam.project(bx, 0.0, bd)
+    return {
+        "ok": bool(ok),
+        "speed_mph": round(speed * 2.23694, 1),
+        "speed_kmh": round(speed * 3.6, 1),
+        "avg_speed_mph": round(avg * 2.23694, 1) if avg else None,
+        "release": {"d": round(float(p[2]), 2), "height": round(float(p[1]), 2), "x": round(float(p[0]), 2)},
+        "bounce": {"d": round(bd, 2), "x": round(bx, 2),
+                   "from_batter_stumps": round(cam.pitch - bd, 2),
+                   "image": [round(float(bu), 1), round(float(bv), 1)]},
+        "full_toss": bool(bd > cam.pitch - 1.22),
+        "saw_bounce": saw_bounce,
+        "fit_rms_px": round(rms, 2),
+        "points": len(pre),
+        "first_frame": fr[0],
+    }
