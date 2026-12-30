@@ -4,7 +4,17 @@ import crypto from 'node:crypto';
 import worker from '../src/index.js';
 import { MockR2 } from './mock-r2.mjs';
 
-const env = { BUCKET: new MockR2(), NETS_SECRET: 'test-secret', COACHES: 'coach@example.com', APP_ORIGINS: 'https://app.example' };
+const env = { BUCKET: new MockR2(), NETS_SECRET: 'test-secret', COACHES: 'coach@example.com', APP_ORIGINS: 'https://app.example',
+  GH_TOKEN: 'gh-test', GH_REPO: 'club/nets' };
+const dispatched = [];
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (url, opts = {}) => {
+  if (String(url).startsWith('https://api.github.com/')) {
+    dispatched.push({ url: String(url), auth: opts.headers.Authorization, body: JSON.parse(opts.body) });
+    return new Response(null, { status: 204 });
+  }
+  return realFetch(url, opts);
+};
 const codes = {};
 const log = console.log;
 console.log = (...a) => { const s = a.join(' '); const m = s.match(/to=(\S+) .*Your code is (\d{6})/s); if (m) codes[m[1]] = m[2]; else log(...a); };
@@ -62,6 +72,13 @@ r = await call('PUT', `/api/sessions/${sid}/clips/c001.mp4`, { token: coach.toke
 assert.equal(r.status, 200);
 r = await call('POST', `/api/sessions/${sid}/process`, { token: coach.token });
 assert.equal(r.status, 200);
+assert.equal(r.data.started, true, 'GitHub is told to process straight away');
+assert.equal(dispatched.length, 1);
+assert.equal(dispatched[0].url, 'https://api.github.com/repos/club/nets/actions/workflows/process.yml/dispatches');
+assert.equal(dispatched[0].auth, 'Bearer gh-test');
+assert.equal(dispatched[0].body.ref, 'main');
+r = await call('POST', `/api/sessions/${sid}/process`, { token: adult.token });
+assert.equal(r.status, 403, 'only coaches can start processing');
 
 // processing picks it up and writes results
 r = await call('GET', '/internal/pending', { headers: { 'X-Nets-Key': 'wrong' } });
@@ -126,6 +143,7 @@ r = await call('PUT', `/api/sessions/${sid}/tags`, { token: coach.token, body: {
 pc = await mine(parent);
 assert.deepEqual(pc.clips.map(c => c.clip).sort(), ['c001', 'c002']);
 
+assert.ok(dispatched.length >= 3 && dispatched.at(-1).body.inputs.reason.startsWith('tags for'), 'saving tags starts a learning run');
 // learning is queued after tagging
 r = await call('GET', '/internal/pending', { headers: { 'X-Nets-Key': internalKey() } });
 assert.deepEqual(r.data.learn, [sid]);

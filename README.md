@@ -15,7 +15,7 @@ It runs on iPhone, iPad and Android as a web app: no app store, nothing to pay.
 | `processing/` | The processing engine (Python): ball tracking, speed, bounce, grouping players |
 | `worker/` | The club's private storage and logins (a Cloudflare Worker with an R2 bucket) |
 | `setup/` | The small script that sends login codes from the club Gmail |
-| `.github/workflows/` | Tests, automatic processing every 30 minutes, deploying the Worker |
+| `.github/workflows/` | Tests, processing (started when an upload finishes), deploying the Worker |
 
 No footage, names or tags are ever stored in this repository. Clips, results and the
 players list live in the club's private storage, behind a login. Setup steps: `SETUP.md`.
@@ -42,8 +42,9 @@ players list live in the club's private storage, behind a login. Setup steps: `S
 4. **Start recording**. A clip is saved each time a bowler runs in. **Record now** catches
    anything it misses; **Delete last** removes a false start.
 5. **End** when you're done. Clips stay on the phone until a coach taps **Upload**
-   (best on WiFi). Processing starts by itself within half an hour, and the session then
-   appears on the tagging page.
+   (best on WiFi). Processing starts as soon as the upload finishes, and the session
+   appears on the tagging page about 10 minutes later. If it didn't start, the tagging
+   page has a **Process now** button.
 
 Keep the phone on charge or a power bank: the screen stays on for the whole session.
 
