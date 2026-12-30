@@ -2,7 +2,8 @@
 
 The phone sits on a tripod behind the bowler's stumps, looking down the pitch.
 We model it as a pinhole camera whose axis runs along the pitch. From the image
-positions of the stumps (and optionally the popping creases) we recover:
+positions of the stumps, plus the measured distance from the near stumps to the tripod
+(or, in older sessions, a tap on the top of the far stumps or a popping crease), we recover:
 
   Z0   distance from the camera to the bowler's stumps (m)
   f    focal length (px)
@@ -37,10 +38,14 @@ class Camera:
 
     @classmethod
     def from_taps(cls, taps, width, height, pitch_yards=22.0):
-        """taps: dict of name -> [x, y] in 0..1 of the frame.
-        Needs near_base, near_top, far_base, plus far_top and/or near_pop / far_pop."""
+        """taps: dict of name -> [x, y] in 0..1 of the frame, and optionally
+        camera_distance_m: tape measure from the middle stump at the bowler's end to the
+        spot under the phone. Needs near_base, near_top, far_base, plus the distance
+        (best: tested far less sensitive to small tap errors) or far_top / near_pop / far_pop."""
         L = pitch_yards * YARD
-        P = {k: (v[0] * width, v[1] * height) for k, v in taps.items() if v}
+        P = {k: (v[0] * width, v[1] * height) for k, v in taps.items() if isinstance(v, (list, tuple)) and v}
+        dist = taps.get("camera_distance_m")
+        dist = float(dist) if isinstance(dist, (int, float)) and 0.5 <= float(dist) <= 30 else None
         for k in ("near_base", "near_top", "far_base"):
             if k not in P:
                 raise ValueError(f"missing calibration tap: {k}")
@@ -54,13 +59,17 @@ class Camera:
             rows.append((P["near_pop"][1], POPPING, 0.0))
         if "far_pop" in P:
             rows.append((P["far_pop"][1], L - POPPING, 0.0))
-        if len(rows) < 4:
-            raise ValueError("need far_top or a popping crease tap as well")
+        if len(rows) < 4 and dist is None:
+            raise ValueError("need the camera distance, far_top or a popping crease tap as well")
         rows = np.array(rows)
+        target = {"Z0": None}   # distance straight down the pitch, refined for a sideways offset
 
         def resid(p):
             Z0, f, h, yh = p
-            return rows[:, 0] - (yh + f * (h - rows[:, 2]) / (Z0 + rows[:, 1]))
+            r = rows[:, 0] - (yh + f * (h - rows[:, 2]) / (Z0 + rows[:, 1]))
+            if target["Z0"] is not None:
+                r = np.append(r, (Z0 - target["Z0"]) / 0.02)   # 2 cm counts like 1 px
+            return r
 
         # sensible start from the near stumps alone
         dn = P["near_base"][1] - P["near_top"][1]
@@ -70,19 +79,32 @@ class Camera:
             h = 1.4
             yh = P["near_base"][1] - f * h / Z0
             start.append([Z0, f, h, yh])
-        best = None
-        for s in start:
-            r = least_squares(resid, s, bounds=([0.3, 50, 0.2, -5 * height], [40, 20 * height, 4.0, 5 * height]))
-            if best is None or r.cost < best.cost:
-                best = r
-        Z0, f, h, yh = best.x
-        # sideways: u = cx + f*(X + Xoff)/(Z0 + d), middle stump line is X = 0
-        xn, xf = P["near_base"][0], P["far_base"][0]
-        a, b = 1.0 / Z0, 1.0 / (Z0 + L)
-        fX = (xn - xf) / (a - b)
-        cx = xn - fX * a
+        if dist is not None:
+            start = [[dist, dn * dist / STUMP_HEIGHT, 1.4, P["near_base"][1] - dn * 1.4 / STUMP_HEIGHT]]
+            target["Z0"] = dist
+
+        def solve():
+            best = None
+            for s in start:
+                r = least_squares(resid, s, bounds=([0.3, 50, 0.2, -5 * height], [40, 20 * height, 4.0, 5 * height]))
+                if best is None or r.cost < best.cost:
+                    best = r
+            Z0, f, h, yh = best.x
+            # sideways: u = cx + f*(X + Xoff)/(Z0 + d), middle stump line is X = 0
+            xn, xf = P["near_base"][0], P["far_base"][0]
+            a, b = 1.0 / Z0, 1.0 / (Z0 + L)
+            fX = (xn - xf) / (a - b)
+            return Z0, f, h, yh, xn - fX * a, fX / f
+
+        Z0, f, h, yh, cx, Xoff = solve()
+        if dist is not None:
+            # the tape runs from the middle stump to the tripod, so take off any sideways offset
+            for _ in range(3):
+                target["Z0"] = float(np.sqrt(max(dist ** 2 - Xoff ** 2, 0.25)))
+                start = [[target["Z0"], f, h, yh]]
+                Z0, f, h, yh, cx, Xoff = solve()
         return cls(Z0=float(Z0), f=float(f), h=float(h), yh=float(yh), cx=float(cx),
-                   Xoff=float(fX / f), pitch=float(L))
+                   Xoff=float(Xoff), pitch=float(L))
 
     def project(self, X, Y, d):
         Zc = self.Z0 + np.asarray(d, float)

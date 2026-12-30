@@ -23,7 +23,7 @@
       <select id="pitch"></select>
       <label for="cliplen">Clip length</label>
       <select id="cliplen"><option value="4">4 seconds</option><option value="5" selected>5 seconds</option><option value="6">6 seconds</option><option value="7">7 seconds</option></select>
-      <p class="muted">Put the phone on a tripod about 4&nbsp;m behind the bowler's stumps, about 1.3–1.5&nbsp;m high, pointing straight down the pitch, held upright. Keep it plugged in or on a power bank for a long session.</p>
+      <p class="muted">Measure the stumps out to the length above. Put the phone on a tripod about 4&nbsp;m behind the bowler's stumps, as high as the tripod goes, a little to one side so the bowler doesn't block the far end, pointing down the pitch and held upright. You'll need the tape again once the camera's lined up. Keep the phone plugged in or on a power bank for a long session.</p>
       <button id="start" class="yellow full">Start camera</button>
       <div id="camerr" class="notice error hidden"></div>
     </div>
@@ -42,12 +42,14 @@
   <div class="hud bottom">
     <div id="calbtns" class="row grow">
       <button id="undo" class="ghost" style="color:#fff;border-color:#fff6">Undo</button>
-      <span class="grow"></span>
+      <label class="distbox grow" for="dist"><span>Middle stump to tripod</span><span class="row" style="gap:4px"><input id="dist" type="number" inputmode="decimal" step="0.05" min="0.5" max="30" placeholder="0.00"> m</span></label>
+      <button id="calcancel" class="ghost hidden" style="color:#fff;border-color:#fff6">Cancel</button>
       <button id="caldone" class="yellow" disabled>Start recording</button>
     </div>
     <div id="recbtns" class="row grow hidden">
       <button id="manual" class="ghost" style="color:#fff;border-color:#fff6" title="Record a clip now">● Record now</button>
       <button id="droplast" class="ghost" style="color:#fff;border-color:#fff6">Delete last</button>
+      <button id="recal" class="ghost" style="color:#fff;border-color:#fff6" title="Tap the stumps again if the tripod has moved">Recalibrate</button>
       <span class="grow"></span>
       <div class="meter" title="Movement near the camera"><i id="meter"></i></div>
       <button id="end" class="danger">End</button>

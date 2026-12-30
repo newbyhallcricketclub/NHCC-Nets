@@ -5,7 +5,7 @@
 //   players.json                everyone who has signed up and can be tagged (names only)
 //   library.json                learned looks for name suggestions (written by processing)
 //   codes/<hash>.json           short-lived login codes
-//   sessions/<id>/...           session.json, empty.jpg, clips/, out/ (results, viewing copies), tags.json, status.json
+//   sessions/<id>/...           session.json, empty*.jpg, clips/, out/ (results, viewing copies), tags.json, status.json
 //   index/players/<id>.json     the clips each player is tagged in (rebuilt when tags are saved)
 //
 // Who sees what: coaches see everything. Anyone else sees a clip only when one of their
@@ -93,7 +93,8 @@ async function route(req, env, url) {
       await setStatus(env, sid, { state: 'uploading', uploaded_by: me.email });
       return json({ ok: true });
     }
-    if (rest === 'empty.jpg' && m === 'PUT') { await putBody(env, base + 'empty.jpg', req); return json({ ok: true }); }
+    // empty.jpg from setup, empty-2.jpg, empty-3.jpg… after each Recalibrate
+    if (/^empty(-\d{1,3})?\.jpg$/.test(rest) && m === 'PUT') { await putBody(env, base + rest, req); return json({ ok: true }); }
     const cm = rest.match(/^clips\/([A-Za-z0-9_-]{1,40}\.(mp4|webm|mov))$/);
     if (cm && m === 'PUT') { await putBody(env, base + 'clips/' + cm[1], req); return json({ ok: true }); }
     if (rest === '' && m === 'DELETE') return deleteSession(env, sid, me);

@@ -76,6 +76,39 @@ def test_camera_from_stumps():
         assert abs(dd - d) < 1e-6 and abs(x) < 1e-6
 
 
+def _taps_from(cam, W=720, H=1280):
+    from nets.camera import STUMP_HEIGHT
+    t = {}
+    for name, (Y, d) in {"near_base": (0, 0), "near_top": (STUMP_HEIGHT, 0), "far_base": (0, cam.pitch)}.items():
+        u, v = cam.project(0.0, Y, d)
+        t[name] = [float(u) / W, float(v) / H]
+    return t
+
+
+def test_camera_from_measured_distance():
+    """Three taps plus the tape-measured distance to the tripod gives the camera back,
+    including when the tripod is off to one side (the tape then runs diagonally)."""
+    for Xoff in (0.0, -0.8):
+        true = Camera(Z0=4.0, f=1050.0, h=1.6, yh=600.0, cx=380.0, Xoff=Xoff, pitch=22 * 0.9144)
+        taps = _taps_from(true)
+        taps["camera_distance_m"] = math.hypot(4.0, Xoff)
+        cam = Camera.from_taps(taps, 720, 1280)
+        assert abs(cam.Z0 - 4.0) < 0.03, cam
+        assert abs(cam.h - 1.6) < 0.03, cam
+        assert abs(cam.f - 1050) / 1050 < 0.01, cam
+        assert abs(cam.Xoff - Xoff) < 0.05, cam
+
+
+def test_measured_distance_shrugs_off_far_tap_slips():
+    """A 5 px slip on the far stump base barely moves the camera once the distance is measured."""
+    true = Camera(Z0=4.0, f=1050.0, h=1.6, yh=600.0, cx=380.0, Xoff=0.0, pitch=22 * 0.9144)
+    taps = _taps_from(true)
+    taps["far_base"][1] += 5 / 1280
+    taps["camera_distance_m"] = 4.0
+    cam = Camera.from_taps(taps, 720, 1280)
+    assert abs(cam.Z0 - 4.0) < 0.03 and abs(cam.f - 1050) / 1050 < 0.01, cam
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):
