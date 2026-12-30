@@ -1,11 +1,14 @@
 name: Process nets sessions
-# Every 30 minutes: process sessions that have finished uploading, and learn players'
-# looks from newly saved tags. Free on a public repository. Can also be run by hand
-# from the Actions tab ("Run workflow").
+# Started by the storage service when a coach finishes uploading a session (and when tags
+# are saved, to learn players' looks). No schedule: GitHub's schedules run late or not at
+# all. Can also be run by hand from the Actions tab, or with "Process now" on the tagging page.
 on:
-  schedule:
-    - cron: "7,37 * * * *"
   workflow_dispatch:
+    inputs:
+      reason:
+        description: Why it was started
+        required: false
+        default: by hand
 concurrency:
   group: process
   cancel-in-progress: false
@@ -13,6 +16,7 @@ jobs:
   process:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    name: "Process (${{ inputs.reason || 'by hand' }})"
     env:
       NETS_API: ${{ vars.NETS_API }}
       NETS_SECRET: ${{ secrets.NETS_SECRET }}

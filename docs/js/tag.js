@@ -1,5 +1,5 @@
 import { data, localMode, fileUrl } from './data.js';
-import { me, loginForm, whoBar } from './auth.js';
+import { me, loginForm, whoBar, call } from './auth.js';
 
 const $ = id => document.getElementById(id);
 let R = null, L = { players: [] }, sessionId = null;
@@ -21,7 +21,7 @@ async function init() {
     const sessions = await data.sessions();
     const ready = sessions.filter(s => s.state === 'ready' || localMode);
     const waiting = sessions.filter(s => s.state && s.state !== 'ready');
-    if (waiting.length) note(waiting.map(s => `${s.id}: ${({ uploading: 'still uploading', uploaded: 'waiting to be processed', processing: 'being processed', failed: 'processing failed' })[s.state] || s.state}`).join(' · '));
+    if (waiting.length) showWaiting(waiting);
     if (!ready.length) { if (!waiting.length) note('No sessions yet.'); return; }
     $('pick').classList.remove('hidden');
     for (const s of ready) {
@@ -35,6 +35,40 @@ async function init() {
     L.players = L.players || [];
     await load(ready[0].id);
   } catch (e) { note(`Couldn't load: ${e.message}`, true); }
+}
+
+// Sessions not ready yet, with a "Process now" button where it helps.
+function showWaiting(list) {
+  const box = $('waiting');
+  box.innerHTML = '';
+  box.classList.remove('hidden');
+  box.appendChild(el('h2', '', 'Not ready yet'));
+  const mins = t => t ? (Date.now() - new Date(t).getTime()) / 60000 : Infinity;
+  for (const s of list) {
+    const row = el('div', 'row');
+    row.style.cssText = 'padding:8px 0;border-top:1px solid var(--line)';
+    const words = {
+      uploading: 'upload not finished: open Record nets on the phone that recorded it and tap Upload',
+      uploaded: 'waiting to be processed',
+      processing: 'being processed (about 10 minutes)',
+      failed: `processing failed${s.error ? ': ' + s.error : ''}`,
+    }[s.state] || s.state;
+    const left = el('div', 'grow'); left.append(el('b', '', s.id), el('div', 'muted', words));
+    row.appendChild(left);
+    const stuck = s.state === 'processing' && mins(s.started_at || s.updated) > 45;
+    if (s.state === 'uploaded' || s.state === 'failed' || stuck) {
+      const b = el('button', 'ghost', 'Process now');
+      b.onclick = async () => {
+        b.disabled = true;
+        try {
+          const r = await call('POST', `/api/sessions/${encodeURIComponent(s.id)}/process`);
+          left.lastChild.textContent = r.started ? 'started: about 10 minutes' : "couldn't reach GitHub: try again shortly, or run it from the repository's Actions tab";
+        } catch (e) { left.lastChild.textContent = e.message; b.disabled = false; }
+      };
+      row.appendChild(b);
+    }
+    box.appendChild(row);
+  }
 }
 
 function note(t, err) { const n = $('note'); n.textContent = t; n.classList.remove('hidden'); n.classList.toggle('error', !!err); }

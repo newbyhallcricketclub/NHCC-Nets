@@ -405,7 +405,12 @@ $('upload').onclick = async () => {
       n++;
     }
     r = await fetch(`${base}/process`, { method: 'POST', headers: H });
-    $('upProg').textContent = r.ok ? 'All uploaded. Processing has started; the clips will be ready to tag in about 15 minutes.' : `Uploaded, but processing didn't start (${r.status}).`;
+    const pj = r.ok ? await r.json().catch(() => ({})) : null;
+    $('upProg').textContent = !r.ok
+      ? `All uploaded, but processing didn't start (${r.status}). Use Process now on the Tag a session page.`
+      : pj.started
+        ? 'All uploaded. Processing has started; the session should be ready to tag in about 10 minutes.'
+        : "All uploaded. Processing didn't start by itself: use Process now on the Tag a session page.";
   } catch (e) {
     $('upProg').textContent = `Upload stopped: ${e.message}. Tap Upload to carry on from where it stopped.`;
     $('upload').disabled = false;

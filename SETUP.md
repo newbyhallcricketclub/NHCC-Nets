@@ -30,7 +30,20 @@ In the Cloudflare dashboard (logged in with the club Gmail):
 4. **Deploy → New deployment → Web app**: Execute as **Me**, Who has access **Anyone**.
    Authorise it when asked, then copy the **Web app URL**.
 
-## 4. GitHub secrets
+## 4. A GitHub token so uploads can start processing
+
+GitHub (your account) → **Settings → Developer settings → Personal access tokens →
+Fine-grained tokens → Generate new token**:
+
+- Resource owner: **newbyhallcricketclub**
+- Repository access: **Only select repositories → NHCC-Nets**
+- Permissions → Repository permissions → **Actions: Read and write** (nothing else)
+- Expiration: the longest allowed, and put a reminder in your calendar to renew it
+
+If the organisation asks for approval, approve it under the organisation's **Settings →
+Personal access tokens → Pending requests**. Copy the token.
+
+## 5. GitHub secrets
 
 Repository **Settings → Secrets and variables → Actions → New repository secret**:
 
@@ -42,6 +55,7 @@ Repository **Settings → Secrets and variables → Actions → New repository s
 | `COACHES` | emails of people who can upload and tag, separated by commas |
 | `MAIL_URL` | the web app URL from 3.4 |
 | `MAIL_KEY` | the same string as in 3.3 |
+| `GH_DISPATCH_TOKEN` | the token from step 4 |
 
 Then **Actions → Deploy storage service → Run workflow**. Its log shows the service's
 address (ending `workers.dev`). Under **Secrets and variables → Actions → Variables**, add
@@ -52,9 +66,11 @@ a variable `NETS_API` with that address, so the processing job can find it, and 
 
 - At nets the recorder keeps clips on the phone. After the session, a coach taps
   **Upload** (best on WiFi).
-- Every 30 minutes GitHub checks for finished uploads and processes them (about 5
-  minutes for 200 balls). The tagging page shows each session's progress.
+- As soon as the upload finishes, GitHub is told to process it (about 5 minutes for 200
+  balls, plus a minute or two to start). There's no schedule to wait for.
+- If it didn't start (GitHub having a bad day, or the token has expired), the tagging page
+  shows a **Process now** button. It can also be run from the repository's **Actions** tab
+  → Process nets sessions → Run workflow.
 - A coach confirms names on the tagging page. Clips then appear in each player's
   **My clips**, and the next run learns everyone's look for better suggestions.
-- GitHub pauses scheduled jobs in repositories with no activity for 60 days; if that
-  happens before next winter, re-enable it from the Actions tab.
+- Saving tags also starts a short run that learns everyone's look for next time.

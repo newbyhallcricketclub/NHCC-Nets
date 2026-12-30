@@ -77,8 +77,11 @@ async function route(req, env, url) {
     const cm = rest.match(/^clips\/([A-Za-z0-9_-]{1,40}\.(mp4|webm|mov))$/);
     if (cm && m === 'PUT') { await putBody(env, base + 'clips/' + cm[1], req); return json({ ok: true }); }
     if (rest === 'process' && m === 'POST') {
-      await setStatus(env, sid, { state: 'uploaded', uploaded_at: now() });
-      return json({ ok: true, message: 'Queued for processing' });
+      // called when an upload finishes, and by the tagging page's "Process now" button
+      await setStatus(env, sid, { state: 'uploaded', uploaded_at: now(), error: null });
+      const started = await startProcessing(env, `session ${sid}`);
+      if (started) await setStatus(env, sid, { started_at: now() });
+      return json({ ok: true, started });
     }
     if (rest === 'results' && m === 'GET') {
       const results = await getJSON(env, base + 'out/results.json', null);
@@ -237,6 +240,7 @@ async function saveTags(req, env, sid, me) {
   }
   await putJSON(env, base + 'tags.json', tags);
   await setStatus(env, sid, { tags_at: now() });
+  await startProcessing(env, `tags for ${sid}`);     // learns everyone's look for next time
   // rebuild the per-player index for everyone tagged in this session, before or after
   const touched = new Set();
   for (const t of [...Object.values(old.clips || {}), ...Object.values(tags.clips)]) {
@@ -327,6 +331,25 @@ function parseRange(r) {
 }
 
 // ---------------- processing (GitHub Actions) ----------------
+
+// Tell GitHub to run the processing workflow now. Needs GH_TOKEN (a fine-grained token
+// with Actions read/write on the repository only). Returns false if it couldn't.
+async function startProcessing(env, reason) {
+  if (!env.GH_TOKEN || !env.GH_REPO) { console.log('processing not started: GH_TOKEN/GH_REPO not set'); return false; }
+  try {
+    const r = await fetch(`https://api.github.com/repos/${env.GH_REPO}/actions/workflows/process.yml/dispatches`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${env.GH_TOKEN}`, Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'nhcc-nets', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ref: 'main', inputs: { reason: String(reason).slice(0, 80) } }),
+    });
+    if (r.status !== 204) console.log('GitHub said', r.status, (await r.text()).slice(0, 200));
+    return r.status === 204;
+  } catch (e) {
+    console.log('GitHub unreachable', e && e.message);
+    return false;
+  }
+}
 
 async function internal(req, env, url, p) {
   const key = req.headers.get('X-Nets-Key') || '';
