@@ -183,6 +183,78 @@ function thumb(src, caption, cls, onclick) {
   return f;
 }
 
+// A row of pictures. Each item is { c: clip, action: { label, fn } | null }; tapping a
+// picture opens it large, and the action (take out, keep, put back) is a button there.
+function thumbRow(items, src, caption, cls) {
+  const th = el('div', 'thumbs');
+  items.forEach((it, i) => th.appendChild(thumb(src(it.c), caption(it.c), cls, () => openViewer(items, i))));
+  return th;
+}
+
+let closeViewer = null;   // set while the viewer is open; the phone's back button closes it
+window.addEventListener('popstate', () => { if (closeViewer) { const f = closeViewer; closeViewer = null; f(); } });
+
+function openViewer(items, start) {
+  let i = start;
+  const ov = el('div', 'viewer'); ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
+  const box = el('div', 'vbox');
+  const top = el('div', 'row'); const title = el('b', 'grow');
+  const x = el('button', 'ghost vbtn', '✕'); x.setAttribute('aria-label', 'Close');
+  top.append(title, x);
+  const vid = document.createElement('video');
+  vid.muted = true; vid.loop = true; vid.autoplay = true; vid.controls = true;
+  vid.setAttribute('playsinline', ''); vid.setAttribute('muted', '');
+  const crops = el('div', 'vcrops');
+  const crop = label => {
+    const f = document.createElement('figure'); const im = document.createElement('img'); im.alt = label;
+    im.onerror = () => { f.style.display = 'none'; };
+    f.append(im, el('figcaption', '', label)); crops.appendChild(f); return [f, im];
+  };
+  const [bf, bi] = crop('Bowler'), [tf, ti] = crop('Batter');
+  const nav = el('div', 'row vnav');
+  const prev = el('button', 'ghost vbtn grow', '‹ Previous'), next = el('button', 'ghost vbtn grow', 'Next ›');
+  nav.append(prev, next);
+  const act = el('button', 'yellow full');
+  box.append(top, vid, crops, nav, act);
+  ov.appendChild(box);
+
+  const show = () => {
+    const { c, action } = items[i];
+    title.textContent = `${items.length > 1 ? `${i + 1} of ${items.length} · ` : ''}${speed(c) || 'no speed'}`;
+    vid.poster = fileUrl(c.poster); vid.src = fileUrl(c.view);
+    vid.play().catch(() => {});
+    for (const [f, im, src] of [[bf, bi, c.thumb_bowler], [tf, ti, c.thumb_batter]]) {
+      f.style.display = src ? '' : 'none'; if (src) im.src = fileUrl(src);
+    }
+    prev.disabled = i === 0; next.disabled = i === items.length - 1;
+    nav.style.display = items.length > 1 ? '' : 'none';
+    act.style.display = action ? '' : 'none';
+    if (action) act.textContent = action.label;
+  };
+  const go = d => { const j = i + d; if (j >= 0 && j < items.length) { i = j; show(); } };
+  const onKey = e => { if (e.key === 'Escape') close(); else if (e.key === 'ArrowLeft') go(-1); else if (e.key === 'ArrowRight') go(1); };
+  const teardown = () => { vid.pause(); vid.removeAttribute('src'); vid.load(); ov.remove(); document.body.style.overflow = ''; document.removeEventListener('keydown', onKey); };
+  const close = () => { if (closeViewer) history.back(); };
+  closeViewer = teardown;
+  history.pushState({ viewer: 1 }, '');
+
+  x.onclick = close;
+  ov.onclick = e => { if (e.target === ov) close(); };
+  prev.onclick = () => go(-1); next.onclick = () => go(1);
+  act.onclick = () => { const fn = items[i].action.fn; close(); fn(); };
+  let sx = null, sy = null;   // swipe left/right on the close-ups to move between pictures
+  crops.addEventListener('touchstart', e => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+  crops.addEventListener('touchend', e => {
+    if (sx === null) return;
+    const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; sx = null;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) go(dx < 0 ? 1 : -1);
+  });
+  document.addEventListener('keydown', onKey);
+  document.body.style.overflow = 'hidden';
+  document.body.appendChild(ov);
+  show();
+}
+
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; }
 
 function render() {
@@ -191,9 +263,9 @@ function render() {
   $('summary').classList.remove('hidden');
   $('summary').innerHTML = '';
   $('summary').append(el('b', '', `${shown.length} balls · speed and bounce for ${ok}`),
-    el('div', 'muted', 'Check each group is one person and pick their name. Tap a picture that belongs to someone else, or isn’t a ball, to take it out of the group. Only people who’ve signed up can be named.'));
+    el('div', 'muted', 'Check each group is one person and pick their name. Tap a picture to see it bigger and play the clip; from there you can take it out of the group if it’s someone else or isn’t a ball. Only people who’ve signed up can be named.'));
 
-  const bw = $('bowlers'); bw.innerHTML = ''; bw.appendChild(el('h2', '', 'Bowlers')); bw.lastChild.style.fontSize = '16px';
+  const bw = $('bowlers'); bw.innerHTML = ''; if (shown.length) { bw.appendChild(el('h2', '', 'Bowlers')); bw.lastChild.style.fontSize = '16px'; }
   for (const g of R.bowler_groups) {
     const inGroup = g.clips.filter(cid => !outOfGroup.has(cid));
     if (!inGroup.length) continue;
@@ -201,9 +273,9 @@ function render() {
     const t = el('div', 'row'); t.appendChild(el('b', 'grow', `${inGroup.length} ball${inGroup.length > 1 ? 's' : ''}`));
     if (choice.bowlerGroup[g.id]) t.appendChild(el('span', 'pill ok', 'named'));
     div.appendChild(t);
-    const th = el('div', 'thumbs');
-    for (const cid of inGroup) { const c = clipById(cid); th.appendChild(thumb(c.thumb_bowler, speed(c), '', () => { outOfGroup.add(cid); render(); })); }
-    div.appendChild(th);
+    div.appendChild(thumbRow(inGroup.map(cid => ({ c: clipById(cid),
+      action: { label: 'Not this person: take it out of the group', fn: () => { outOfGroup.add(cid); render(); } } })),
+      c => c.thumb_bowler, speed));
     if (!choice.bowlerGroup[g.id]) div.appendChild(suggestions(g.suggest, pid => { choice.bowlerGroup[g.id] = pid; }));
     div.appendChild(playerSelect(choice.bowlerGroup[g.id], pid => { choice.bowlerGroup[g.id] = pid; }));
     bw.appendChild(div);
@@ -215,15 +287,13 @@ function render() {
       back: () => { outOfGroup.delete(c.id); hide.delete(c.id); delete choice.clipBowler[c.id]; render(); } }));
   }
 
-  const bt = $('batters'); bt.innerHTML = ''; bt.appendChild(el('h2', '', 'Batters')); bt.lastChild.style.fontSize = '16px';
+  const bt = $('batters'); bt.innerHTML = ''; if (shown.some(c => !hide.has(c.id) && c.batter_stint)) { bt.appendChild(el('h2', '', 'Batters')); bt.lastChild.style.fontSize = '16px'; }
   R.batter_stints.forEach((s, k) => {
     const clips = s.clips.filter(cid => !hide.has(cid));
     if (!clips.length) return;
     const div = el('div', 'group');
     div.appendChild(el('b', '', `Batting stint ${k + 1} · ${clips.length} ball${clips.length > 1 ? 's' : ''}`));
-    const th = el('div', 'thumbs');
-    for (const cid of clips.slice(0, 8)) { const c = clipById(cid); th.appendChild(thumb(c.thumb_batter, speed(c))); }
-    div.appendChild(th);
+    div.appendChild(thumbRow(clips.map(cid => ({ c: clipById(cid), action: null })), c => c.thumb_batter, speed));
     const g = R.batter_groups.find(x => x.id === s.group);
     const pick = pid => {
       choice.stint[s.id] = pid;
@@ -241,11 +311,10 @@ function render() {
     sm.style.cursor = 'pointer';
     d.appendChild(sm);
     d.open = held.some(c => keep.has(c.id));
-    const th = el('div', 'thumbs'); th.style.marginTop = '10px';
-    for (const c of held) {
-      if (keep.has(c.id)) continue;
-      th.appendChild(thumb(c.poster, 'keep?', '', () => { keep.add(c.id); render(); }));
-    }
+    const th = thumbRow(held.filter(c => !keep.has(c.id)).map(c => ({ c,
+      action: { label: 'It’s a real ball: keep it', fn: () => { keep.add(c.id); render(); } } })),
+      c => c.poster, () => 'tap to see');
+    th.style.marginTop = '10px';
     d.appendChild(th);
     for (const c of held.filter(c => keep.has(c.id))) d.appendChild(singleClip(c, { bowlerPicker: true, batterPicker: true,
       back: () => { keep.delete(c.id); delete choice.clipBowler[c.id]; delete choice.clipBatter[c.id]; render(); }, poster: true }));
@@ -261,8 +330,8 @@ function render() {
 
 function singleClip(c, o) {
   const div = el('div', 'group row');
-  const th = el('div', 'thumbs');
-  th.appendChild(thumb(o.poster ? c.poster : c.thumb_bowler, speed(c), 'out', o.back));
+  const th = thumbRow([{ c, action: { label: o.poster ? 'Not a ball: put it back' : 'Put it back in its group', fn: o.back } }],
+    x => o.poster ? x.poster : x.thumb_bowler, speed, 'out');
   const right = el('div', 'grow');
   if (o.bowlerPicker) { right.appendChild(el('div', 'muted', 'Bowler')); right.appendChild(playerSelect(choice.clipBowler[c.id], pid => { choice.clipBowler[c.id] = pid; })); }
   if (o.batterPicker) { right.appendChild(el('div', 'muted', 'Batter')); right.appendChild(playerSelect(choice.clipBatter[c.id], pid => { choice.clipBatter[c.id] = pid; })); }
@@ -273,7 +342,7 @@ function singleClip(c, o) {
     lab.append(cb, document.createTextNode('Not a ball (hide it)'));
     right.appendChild(lab);
   }
-  right.appendChild(el('div', 'muted', 'Tap the picture to put it back.'));
+  right.appendChild(el('div', 'muted', 'Tap the picture to see it bigger or put it back.'));
   div.append(th, right);
   return div;
 }
