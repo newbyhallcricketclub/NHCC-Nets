@@ -5,7 +5,7 @@ import worker from '../src/index.js';
 import { MockR2 } from './mock-r2.mjs';
 
 const env = { BUCKET: new MockR2(), NETS_SECRET: 'test-secret', COACHES: 'coach@example.com', APP_ORIGINS: 'https://app.example',
-  GH_TOKEN: 'gh-test', GH_REPO: 'club/nets' };
+  GH_TOKEN: 'gh-test', GH_REPO: 'club/nets', STORAGE_FREE_BYTES: '20000000' };   // pretend the free allowance is 20 MB
 const dispatched = [];
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url, opts = {}) => {
@@ -16,8 +16,15 @@ globalThis.fetch = async (url, opts = {}) => {
   return realFetch(url, opts);
 };
 const codes = {};
+const mails = [];
 const log = console.log;
-console.log = (...a) => { const s = a.join(' '); const m = s.match(/to=(\S+) .*Your code is (\d{6})/s); if (m) codes[m[1]] = m[2]; else log(...a); };
+console.log = (...a) => {
+  const s = a.join(' ');
+  const m = s.match(/to=(\S+) .*Your code is (\d{6})/s);
+  if (m) codes[m[1]] = m[2];
+  else if (s.startsWith('[mail not configured]')) mails.push(s);
+  else if (!/deleted by/.test(s)) log(...a);
+};
 const O = 'https://nets.test';
 async function call(method, path, { token, body, headers = {}, raw } = {}) {
   const h = { ...headers };
@@ -153,5 +160,26 @@ let rr = await worker.fetch(new Request(O + '/api', { headers: { Origin: 'https:
 assert.equal(rr.headers.get('Access-Control-Allow-Origin'), 'https://app.example');
 rr = await worker.fetch(new Request(O + '/api', { headers: { Origin: 'https://evil.example' } }), env);
 assert.equal(rr.headers.get('Access-Control-Allow-Origin'), null);
+
+// storage: the processed files push the session past 80% of the (pretend) free allowance -> coaches get an email
+r = await call('POST', `/internal/status?id=${sid}`, { headers: { 'X-Nets-Key': internalKey() }, body: { out_bytes: 12000000 } });
+r = await call('GET', '/api/storage', { token: coach.token });
+assert.ok(r.data.percent > 80 && r.data.percent < 100, JSON.stringify(r.data));
+assert.equal(mails.filter(m => m.includes('storage getting full')).length, 1, 'one warning to the coach');
+await call('POST', `/internal/status?id=${sid}`, { headers: { 'X-Nets-Key': internalKey() }, body: { out_bytes: 12100000 } });
+assert.equal(mails.filter(m => m.includes('storage getting full')).length, 1, 'not repeated at the same level');
+r = await call('GET', '/api/storage', { token: adult.token });
+assert.equal(r.status, 403);
+
+// deleting a session clears its files and takes it out of players' clip lists
+r = await call('DELETE', `/api/sessions/${sid}`, { token: adult.token });
+assert.equal(r.status, 403);
+r = await call('DELETE', `/api/sessions/${sid}`, { token: coach.token });
+assert.equal(r.status, 200); assert.ok(r.data.deleted >= 8);
+assert.equal((await env.BUCKET.list({ prefix: `sessions/${sid}/` })).objects.length, 0);
+pc = await mine(parent);
+assert.equal(pc.clips.length, 0);
+r = await call('GET', '/api/storage', { token: coach.token });
+assert.ok(r.data.percent < 80);
 
 log('all worker checks passed');

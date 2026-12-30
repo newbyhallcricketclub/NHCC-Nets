@@ -31,6 +31,9 @@ async function init() {
       $('sess').appendChild(o);
     }
     $('sess').onchange = () => load($('sess').value);
+    if (!localMode) showStorage();
+    $('delSess').onclick = deleteCurrent;
+    if (localMode) $('delSess').classList.add('hidden');
     L = await data.players();
     L.players = L.players || [];
     await load(ready[0].id);
@@ -69,6 +72,24 @@ function showWaiting(list) {
     }
     box.appendChild(row);
   }
+}
+
+async function showStorage() {
+  try {
+    const u = await call('GET', '/api/storage');
+    const gb = b => (b / 1e9).toFixed(1);
+    $('storage').textContent = `Storage: ${gb(u.bytes)} GB of the free ${gb(u.free_bytes)} GB (${Math.round(u.percent)}%)`;
+    $('storage').style.color = u.percent >= 80 ? 'var(--bad)' : '';
+  } catch { /* not important */ }
+}
+
+async function deleteCurrent() {
+  const id = $('sess').value;
+  if (!id || !confirm(`Delete session ${id}? Its clips, speeds and names go for everyone, and can't be brought back.`)) return;
+  try {
+    await call('DELETE', `/api/sessions/${encodeURIComponent(id)}`);
+    location.reload();
+  } catch (e) { note(`Couldn't delete: ${e.message}`, true); }
 }
 
 function note(t, err) { const n = $('note'); n.textContent = t; n.classList.remove('hidden'); n.classList.toggle('error', !!err); }
