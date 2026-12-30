@@ -1,7 +1,7 @@
 // End-to-end checks of the Worker against in-memory storage: node worker/test/api.test.mjs
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import worker from '../src/index.js';
+import worker, { clearUntagged } from '../src/index.js';
 import { MockR2 } from './mock-r2.mjs';
 
 const env = { BUCKET: new MockR2(), NETS_SECRET: 'test-secret', COACHES: 'coach@example.com', APP_ORIGINS: 'https://app.example',
@@ -160,6 +160,39 @@ let rr = await worker.fetch(new Request(O + '/api', { headers: { Origin: 'https:
 assert.equal(rr.headers.get('Access-Control-Allow-Origin'), 'https://app.example');
 rr = await worker.fetch(new Request(O + '/api', { headers: { Origin: 'https://evil.example' } }), env);
 assert.equal(rr.headers.get('Access-Control-Allow-Origin'), null);
+
+// untagged clean-up: a second session where only c001 is named; four weeks on, c002 and c003 go
+const sid2 = '202702281830-net1';
+await call('PUT', `/api/sessions/${sid2}`, { token: coach.token, body: { net: 'Net 1', date: '2027-02-28', clips: [] } });
+for (const c of ['c001', 'c002', 'c003']) {
+  await call('PUT', `/api/sessions/${sid2}/clips/${c}.mp4`, { token: coach.token, body: video, raw: true, headers: { 'Content-Type': 'video/mp4' } });
+  await put(`sessions/${sid2}/out/view/${c}.mp4`, video, 'video/mp4'); await put(`sessions/${sid2}/out/img/${c}.jpg`, new Uint8Array([9]), 'image/jpeg');
+}
+const results2 = JSON.parse(JSON.stringify(results)); results2.session.id = sid2;
+results2.clips.forEach(c => { c.file = `clips/${c.id}.mp4`; c.thumb_bowler = `img/${c.id}.jpg`; });
+await put(`sessions/${sid2}/out/results.json`, JSON.stringify(results2), 'application/json');
+await call('POST', `/api/sessions/${sid2}/process`, { token: coach.token });
+await call('POST', `/internal/status?id=${sid2}`, { headers: { 'X-Nets-Key': internalKey() }, body: { state: 'ready' } });
+await call('PUT', `/api/sessions/${sid2}/tags`, { token: coach.token, body: { clips: { c001: { batter: adultId } } } });
+let cu = await clearUntagged(env);
+assert.equal(cu.done.length, 0, 'nothing is deleted before four weeks');
+cu = await clearUntagged(env, { nowMs: Date.now() + 29 * 86400_000 });
+assert.deepEqual(cu.done.find(d => d.session === sid2), { session: sid2, deleted: 2 });
+const left = (await env.BUCKET.list({ prefix: `sessions/${sid2}/` })).objects.map(o => o.key);
+assert.ok(left.includes(`sessions/${sid2}/clips/c001.mp4`) && left.includes(`sessions/${sid2}/out/view/c001.mp4`));
+assert.ok(!left.some(k => /c00[23]/.test(k)), 'untagged clips gone: ' + left.join(','));
+const r2 = await (await env.BUCKET.get(`sessions/${sid2}/out/results.json`)).json();
+assert.deepEqual(r2.clips.map(c => !!c.deleted), [false, true, true]);
+assert.equal((await mine(adult)).clips.filter(c => c.session === sid2).length, 1, 'the tagged clip is still there');
+cu = await clearUntagged(env, { nowMs: Date.now() + 30 * 86400_000 });
+assert.ok(!cu.done.some(d => d.session === sid2), 'each session is only cleared once');
+r = await call('PUT', '/api/settings', { token: coach.token, body: { delete_untagged: false } });
+assert.equal(r.data.delete_untagged, false);
+assert.deepEqual(await clearUntagged(env), { skipped: 'setting off' });
+await call('PUT', '/api/settings', { token: coach.token, body: { delete_untagged: true } });
+r = await call('PUT', '/api/settings', { token: adult.token, body: { delete_untagged: false } });
+assert.equal(r.status, 403);
+await call('DELETE', `/api/sessions/${sid2}`, { token: coach.token });
 
 // storage: the processed files push the session past 80% of the (pretend) free allowance -> coaches get an email
 r = await call('POST', `/internal/status?id=${sid}`, { headers: { 'X-Nets-Key': internalKey() }, body: { out_bytes: 12000000 } });

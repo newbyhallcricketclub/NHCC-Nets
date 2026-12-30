@@ -6,6 +6,10 @@ compatibility_date = "2026-01-01"
 APP_ORIGINS = "https://newbyhallcricketclub.github.io"
 GH_REPO = "newbyhallcricketclub/NHCC-Nets"
 
+# Daily at 03:17 UTC: delete clips nobody was named in, four weeks after the session.
+[triggers]
+crons = ["17 3 * * *"]
+
 [[r2_buckets]]
 binding = "BUCKET"
 bucket_name = "nhcc-nets"
