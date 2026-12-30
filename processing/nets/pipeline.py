@@ -113,7 +113,7 @@ def process_clip(args):
     (out / "img").mkdir(parents=True, exist_ok=True)
     _render(out / "view" / f"{cid}.mp4", frames, fps_of(ts), path if (res and res["ok"]) else [], res)
     poster_i = res["first_frame"] if res else (entry or 0)
-    _save_jpg(out / "img" / f"{cid}.jpg", frames[min(poster_i, len(frames) - 1)], max_w=360)
+    _save_jpg(out / "img" / f"{cid}.jpg", frames[min(poster_i, len(frames) - 1)], max_w=720)
     # bowler thumbnail: the frame where the bowler is a good size
     best = None
     for i, b in enumerate(sc.bowler):
@@ -123,12 +123,12 @@ def process_clip(args):
         i, (x, y, w, h, _) = best
         pad = int(0.08 * h)
         _save_jpg(out / "img" / f"{cid}_bowler.jpg",
-                  frames[i][max(0, y - pad):y + h + pad, max(0, x - pad):x + w + pad], max_w=200)
+                  frames[i][max(0, y - pad):y + h + pad, max(0, x - pad):x + w + pad], max_w=400)
     x0, y0, x1, y1 = batter_box(cam, W, H)
     if x1 - x0 > 10 and y1 - y0 > 10:
         crop = frames[min(upto, len(frames) - 1)][y0:y1, x0:x1]
         crop = cv2.resize(crop, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
-        _save_jpg(out / "img" / f"{cid}_batter.jpg", crop, max_w=240)
+        _save_jpg(out / "img" / f"{cid}_batter.jpg", crop, max_w=480)
     result["seconds"] = round(time.time() - t0, 2)
     return result, {"bowler": bsig, "batter": tsig}
 
