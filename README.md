@@ -35,8 +35,9 @@ players list live in the club's private storage, behind a login. Setup steps: `S
 ## Staying free
 
 R2 storage is free up to 10 GB. The tagging page shows how much is used, coaches are
-emailed as it passes 80%, 90% and 100%, and old sessions can be deleted from the tagging
-page. A Cloudflare budget alert also emails the club Gmail at the first charge.
+emailed as it passes 80%, 90% and 100%, clips with nobody named are deleted four weeks
+after the session (a daily Cloudflare job; switchable on the tagging page), and old
+sessions can be deleted from the tagging page. A Cloudflare budget alert also emails the club Gmail at the first charge.
 
 ## At nets
 

@@ -74,6 +74,8 @@ arrives from the club Gmail (look in junk the first time).
 
 - R2 storage is free up to 10 GB. The tagging page shows how much is used, and the coaches
   are emailed when it passes 80%, 90% and 100%.
-- To free space, delete old sessions from the tagging page (the privacy notice says clips
-  go at the end of each season).
+- Clips where nobody was named are deleted automatically four weeks after the session
+  (a daily job in Cloudflare; it can be switched off on the tagging page).
+- To free more space, delete old sessions from the tagging page (the privacy notice says
+  clips go at the end of each season).
 - Cloudflare's own budget alert emails the club Gmail as soon as there's any charge.

@@ -31,7 +31,7 @@ async function init() {
       $('sess').appendChild(o);
     }
     $('sess').onchange = () => load($('sess').value);
-    if (!localMode) showStorage();
+    if (!localMode) { showStorage(); showSettings(); }
     $('delSess').onclick = deleteCurrent;
     if (localMode) $('delSess').classList.add('hidden');
     L = await data.players();
@@ -83,6 +83,19 @@ async function showStorage() {
   } catch { /* not important */ }
 }
 
+async function showSettings() {
+  try {
+    const st = await call('GET', '/api/settings');
+    const cb = $('untagged');
+    cb.checked = !!st.delete_untagged;
+    $('untaggedRow').classList.remove('hidden');
+    cb.onchange = async () => {
+      try { await call('PUT', '/api/settings', { delete_untagged: cb.checked }); }
+      catch (e) { cb.checked = !cb.checked; note(`Couldn't change the setting: ${e.message}`, true); }
+    };
+  } catch { /* not important */ }
+}
+
 async function deleteCurrent() {
   const id = $('sess').value;
   if (!id || !confirm(`Delete session ${id}? Its clips, speeds and names go for everyone, and can't be brought back.`)) return;
@@ -97,6 +110,15 @@ function note(t, err) { const n = $('note'); n.textContent = t; n.classList.remo
 async function load(id) {
   sessionId = id;
   R = await data.results(id);
+  // clips cleared out after four weeks with nobody named
+  const gone = new Set(R.clips.filter(c => c.deleted).map(c => c.id));
+  if (gone.size) {
+    R.clips = R.clips.filter(c => !gone.has(c.id));
+    for (const g of R.bowler_groups) g.clips = g.clips.filter(cid => !gone.has(cid));
+    R.bowler_groups = R.bowler_groups.filter(g => g.clips.length);
+    for (const st of R.batter_stints) st.clips = st.clips.filter(cid => !gone.has(cid));
+    R.batter_stints = R.batter_stints.filter(st => st.clips.length);
+  }
   const saved = await data.tags(id);
   for (const k in choice) choice[k] = {};
   [outOfGroup, keep, hide].forEach(s => s.clear());

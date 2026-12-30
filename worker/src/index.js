@@ -17,9 +17,16 @@ const TOKEN_DAYS = 60;
 const LINK_HOURS = 12;
 const FREE_BYTES = 10e9;                 // R2's free storage allowance (10 GB); charges start above it
 const WARN_AT = [0.8, 0.9, 1.0];         // email the coaches as storage passes 80%, 90% and 100% of it
+const UNTAGGED_DAYS = 28;                // clips with nobody named are deleted this long after the session
 const enc = new TextEncoder();
 
+export { clearUntagged };
+
 export default {
+  // Daily (Cloudflare cron trigger, see wrangler.toml): delete clips nobody was named in.
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(clearUntagged(env).then(r => console.log('untagged clean-up', JSON.stringify(r))));
+  },
   async fetch(req, env) {
     const url = new URL(req.url);
     const cors = corsHeaders(req, env);
@@ -65,6 +72,15 @@ async function route(req, env, url) {
   }
   if (p === '/api/sessions' && m === 'GET') return listSessions(env);
   if (p === '/api/storage' && m === 'GET') return json(await storageUse(env));
+  if (p === '/api/settings' && m === 'GET') return json(await settings(env));
+  if (p === '/api/settings' && m === 'PUT') {
+    const b = await req.json();
+    const st = await settings(env);
+    if (typeof b.delete_untagged === 'boolean') st.delete_untagged = b.delete_untagged;
+    st.updated = now(); st.updated_by = me.email;
+    await putJSON(env, 'settings.json', st);
+    return json(st);
+  }
   const sm = p.match(/^\/api\/sessions\/([A-Za-z0-9_-]{1,64})(?:\/(.*))?$/);
   if (sm) {
     const [, sid, rest = ''] = sm;
@@ -331,6 +347,44 @@ async function checkStorage(env) {
   }
   if (level !== st.level) await putJSON(env, key, { level, bytes: use.bytes, at: now() });
   return use;
+}
+
+async function settings(env) {
+  return { delete_untagged: true, untagged_days: UNTAGGED_DAYS, ...(await getJSON(env, 'settings.json', {})) };
+}
+
+// Clips where neither the bowler nor the batter has been named are deleted four weeks after
+// the session (if the setting is on). The session's results keep a note that they've gone.
+async function clearUntagged(env, { maxSessions = 3, nowMs = Date.now() } = {}) {
+  const st = await settings(env);
+  if (!st.delete_untagged) return { skipped: 'setting off' };
+  const sessions = JSON.parse(await (await listSessions(env)).text());
+  const due = sessions.filter(s => s.state === 'ready' && !s.untagged_cleared_at &&
+    nowMs - new Date(s.uploaded_at || s.processed_at || s.updated).getTime() >= UNTAGGED_DAYS * 86400_000);
+  const done = [];
+  for (const s of due.slice(0, maxSessions)) {
+    const base = `sessions/${s.id}/`;
+    const results = await getJSON(env, base + 'out/results.json', null);
+    if (!results) continue;
+    const tags = await getJSON(env, base + 'tags.json', { clips: {} });
+    const keys = [];
+    let n = 0;
+    for (const c of results.clips) {
+      const t = (tags.clips || {})[c.id] || {};
+      if (t.bowler || t.batter || c.deleted) continue;
+      for (const k of [c.file, c.view && 'out/' + c.view, c.poster && 'out/' + c.poster,
+        c.thumb_bowler && 'out/' + c.thumb_bowler, c.thumb_batter && 'out/' + c.thumb_batter]) if (k) keys.push(base + k);
+      c.deleted = true;
+      n++;
+    }
+    for (let i = 0; i < keys.length; i += 900) await env.BUCKET.delete(keys.slice(i, i + 900));
+    if (n) await putJSON(env, base + 'out/results.json', results);
+    await setStatus(env, s.id, { untagged_cleared_at: now(), untagged_deleted: n,
+      clip_bytes: await prefixBytes(env, base + 'clips/'), out_bytes: await prefixBytes(env, base + 'out/') });
+    done.push({ session: s.id, deleted: n });
+  }
+  if (done.length) await checkStorage(env);
+  return { done, waiting: Math.max(0, due.length - done.length) };
 }
 
 async function deleteSession(env, sid, me) {
