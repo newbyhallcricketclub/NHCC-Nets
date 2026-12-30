@@ -24,6 +24,7 @@ jobs:
       - name: Anything waiting?
         id: check
         run: |
+          NETS_API="${NETS_API%/}"
           if [ -z "$NETS_API" ] || [ -z "$NETS_SECRET" ]; then echo "not set up yet"; echo "go=no" >> "$GITHUB_OUTPUT"; exit 0; fi
           KEY=$(python3 -c "import hmac,hashlib,os; d=hmac.new(os.environ['NETS_SECRET'].encode(),b'nhcc-nets:process',hashlib.sha256).digest(); print(hmac.new(d,b'v1',hashlib.sha256).hexdigest())")
           P=$(curl -fsS -H "X-Nets-Key: $KEY" "$NETS_API/internal/pending")
