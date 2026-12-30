@@ -524,7 +524,7 @@ function corsHeaders(req, env) {
   const origin = req.headers.get('Origin') || '';
   const allowed = String(env.APP_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
   const ok = allowed.includes(origin) || /^http:\/\/localhost(:\d+)?$/.test(origin);
-  return ok ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET,PUT,POST,OPTIONS',
+  return ok ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET,PUT,POST,DELETE,OPTIONS',
     'Access-Control-Allow-Headers': 'Authorization,Content-Type,Range', 'Access-Control-Max-Age': '86400', Vary: 'Origin' } : {};
 }
 

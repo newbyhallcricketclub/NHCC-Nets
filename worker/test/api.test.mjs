@@ -225,4 +225,11 @@ assert.equal(pc.clips.length, 0);
 r = await call('GET', '/api/storage', { token: coach.token });
 assert.ok(r.data.percent < 80);
 
+// the browser asks first which request types the app may use: every one the app uses must be allowed
+{
+  const pre = await worker.fetch(new Request(O + '/api/sessions/x', { method: 'OPTIONS', headers: { Origin: 'https://app.example', 'Access-Control-Request-Method': 'DELETE' } }), env);
+  const allowed = (pre.headers.get('Access-Control-Allow-Methods') || '').split(',');
+  for (const m of ['GET', 'PUT', 'POST', 'DELETE']) assert.ok(allowed.includes(m), `browsers may send ${m}`);
+}
+
 log('all worker checks passed');
