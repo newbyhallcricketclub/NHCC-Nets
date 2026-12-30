@@ -1,10 +1,10 @@
 name: Tests
 on:
   pull_request:
-    paths: ["processing/**", "worker/**", ".github/workflows/tests.yml"]
+    paths: ["processing/**", "worker/**", "docs/js/**", "docs/test/**", ".github/workflows/tests.yml"]
   push:
     branches: [main]
-    paths: ["processing/**", "worker/**"]
+    paths: ["processing/**", "worker/**", "docs/js/**", "docs/test/**"]
 jobs:
   processing:
     runs-on: ubuntu-latest
@@ -23,3 +23,4 @@ jobs:
         with:
           node-version: "22"
       - run: node worker/test/api.test.mjs
+      - run: node docs/test/stumps.test.mjs

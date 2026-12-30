@@ -11,7 +11,7 @@ It runs on iPhone, iPad and Android as a web app: no app store, nothing to pay.
 
 | Folder | What it is |
 |---|---|
-| `docs/` | The web app, served by GitHub Pages: recorder, sign-up, tagging, "My clips", privacy notice |
+| `docs/` | The web app, served by GitHub Pages: recorder (finds the stumps itself), sign-up, tagging, "My clips", privacy notice |
 | `processing/` | The processing engine (Python): ball tracking, speed, bounce, grouping players |
 | `worker/` | The club's private storage and logins (a Cloudflare Worker with an R2 bucket) |
 | `setup/` | The small script that sends login codes from the club Gmail |
@@ -45,12 +45,13 @@ sessions can be deleted from the tagging page. A Cloudflare budget alert also em
    bowler's stumps, as high as it goes, a little to one side so the bowler doesn't block
    the far end, phone upright and pointing down the pitch.
 2. Open the app, **Record nets**, enter the net name and pitch length, **Start camera**.
-   Line the stumps up roughly in the two boxes on screen.
-3. With the net empty, tap the bottom and top of the near middle stump, then the bottom of
-   the far middle stump (a magnifier helps). Measure from the near middle stump to the spot
-   under the phone and enter it. A blue strip and outlines of both sets of stumps are drawn
-   from those: check they sit on the real ones. (The measured distance is what makes the
-   speeds reliable: a small slip on the tiny far stumps no longer matters.)
+   Line the stumps up roughly in the two boxes on screen and clear the net.
+3. The app looks for the stumps and marks the bottom and top of the near middle stump, and
+   the far middle stump once you've entered the distance. Measure from the near middle stump
+   to the spot under the phone and enter it. Blue strip and stump outlines are drawn from the
+   marks: check they sit on the real ones. Tap near a mark to move it, tap any it couldn't
+   find (a magnifier helps), or **Find stumps** to look again. (The measured distance is what
+   makes the speeds reliable: a small slip on the tiny far stumps doesn't matter.)
 4. **Start recording**. A clip is saved each time a bowler runs in. **Record now** catches
    anything it misses; **Delete last** removes a false start. The blue strip stays on
    faintly: if it no longer lines up, the tripod has moved, so tap **Recalibrate** and tap

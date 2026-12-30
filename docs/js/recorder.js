@@ -3,12 +3,13 @@ import { BowlerTrigger } from './trigger.js';
 import { CLIP_SECONDS, PITCH_OPTIONS } from './config.js';
 import { api, me, loginForm } from './auth.js';
 import { cameraFromTaps, drawPitch } from './camera.js';
+import { findStumps } from './stumps.js';
 
 const $ = id => document.getElementById(id);
 const POINTS = [
-  ['near_base', 'Tap the BOTTOM of the near middle stump'],
+  ['near_base', 'Tap the BOTTOM of the near middle stump, at floor level'],
   ['near_top', 'Tap the TOP of the near middle stump'],
-  ['far_base', 'Tap the BOTTOM of the far middle stump'],
+  ['far_base', 'Tap the BOTTOM of the far middle stump, at floor level'],
 ];
 // rough framing guide, as fractions of the picture (upright phone)
 const GUIDE = { near: [0.30, 0.58, 0.70, 0.88], far: [0.38, 0.36, 0.62, 0.56] };
@@ -23,6 +24,8 @@ let calCam = null;          // camera model from the current taps, for drawing t
 let liveCam = null;         // the one in use while recording (drawn faintly)
 let currentCalib = 0;       // 0 = the first calibration, 1.. = after each Recalibrate
 let recalibrating = false, loopId = 0;
+let marks = {};             // where each mark came from: 'found' (detected) or 'tapped'
+let still = null, lastFind = null, finding = false, findGen = 0, findTimer = 0;
 const small = document.createElement('canvas');
 const sctx = small.getContext('2d', { willReadFrequently: true });
 
@@ -112,7 +115,9 @@ function videoRect() {
 function beginCalibration(recal) {
   mode = 'calibrate';
   recalibrating = recal;
-  taps = {}; calCam = null;
+  taps = {}; calCam = null; marks = {}; lastFind = null; still = null;
+  $('find').classList.remove('hidden');
+  setTimeout(autoFind, recal ? 300 : 900);   // let the camera settle its exposure first
   $('calbtns').classList.remove('hidden');
   $('recbtns').classList.add('hidden');
   $('calcancel').classList.toggle('hidden', !recal);
@@ -125,10 +130,16 @@ function beginCalibration(recal) {
 
 function calPrompt() {
   const nxt = nextPoint();
+  if (finding) return 'Looking for the stumps… keep the net clear.';
+  const found = Object.values(marks).includes('found');
+  if (nxt && lastFind && !lastFind.near.ok && !Object.keys(taps).length)
+    return "Couldn't find the stumps, so tap them (or clear the net and tap Find stumps). " + nxt[1];
+  if (nxt && nxt[0] === 'far_base' && found)
+    return 'Found the near stumps. ' + (Number($('dist').value) >= 0.5 ? '' : 'Enter the distance below and I\'ll look for the far ones, or ') + nxt[1].replace('Tap', 'tap');
   if (nxt) return (Object.keys(taps).length ? '' : 'Clear the net. Line the stumps up roughly in the boxes, then: ') + nxt[1];
   if (!(Number($('dist').value) >= 0.5)) return 'Now measure from the near middle stump to the spot under the phone, and enter it below.';
   if (!calCam) return "Those taps and that distance don't fit together. Check the distance, or Undo and tap again.";
-  return 'Check the blue strip runs stump to stump and the drawn stumps sit on the real ones (if not, check the distance or tap again).';
+  return (found ? 'Found the stumps. ' : '') + 'Check the drawn stumps sit on the real ones' + (found ? ': tap near a mark to move it.' : ' (if not, check the distance or tap again).');
 }
 
 function updateCal() {
@@ -193,15 +204,24 @@ function showLoupe(cx, cy) {
   loupe.style.top = `${Math.max(10, cy - 200)}px`;
 }
 function placeTap(cx, cy) {
-  const nxt = nextPoint();
-  if (!nxt) return;
   const vr = videoRect();
   const x = (cx - vr.x) / vr.w, y = (cy - vr.y) / vr.h;
   if (x < 0 || x > 1 || y < 0 || y > 1) return;
-  taps[nxt[0]] = [Number(x.toFixed(4)), Number(y.toFixed(4))];
+  // a tap close to a mark moves it; otherwise it places the next one
+  let key = null, bestD = 44;
+  for (const [k] of POINTS) {
+    if (!taps[k]) continue;
+    const d = Math.hypot((taps[k][0] - x) * vr.w, (taps[k][1] - y) * vr.h);
+    if (d < bestD) { bestD = d; key = k; }
+  }
+  if (!key) { const nxt = nextPoint(); if (!nxt) return; key = nxt[0]; }
+  taps[key] = [Number(x.toFixed(4)), Number(y.toFixed(4))];
+  marks[key] = 'tapped';
   updateCal();
 }
-ov.addEventListener('pointerdown', e => { if (mode === 'calibrate' && nextPoint()) { ov.setPointerCapture(e.pointerId); showLoupe(e.clientX, e.clientY); } });
+ov.addEventListener('pointerdown', e => {
+  if (mode === 'calibrate' && !finding && (nextPoint() || Object.keys(taps).length)) { ov.setPointerCapture(e.pointerId); showLoupe(e.clientX, e.clientY); }
+});
 ov.addEventListener('pointermove', e => { if (mode === 'calibrate' && loupe.style.display === 'block') showLoupe(e.clientX, e.clientY); });
 ov.addEventListener('pointerup', e => {
   if (mode !== 'calibrate' || loupe.style.display !== 'block') return;
@@ -210,17 +230,86 @@ ov.addEventListener('pointerup', e => {
 });
 $('undo').onclick = () => {
   const done = POINTS.filter(([k]) => taps[k]);
-  if (done.length) delete taps[done[done.length - 1][0]];
+  if (done.length) { const k = done[done.length - 1][0]; delete taps[k]; delete marks[k]; }
   updateCal();
 };
 $('dist').addEventListener('input', () => {
   const d = Number($('dist').value);
   if (d >= 0.5 && d <= 30) localStorage.setItem('nets-distance', String(d));
   updateCal();
+  // the distance tells the search how big the far stumps are, so look again for them
+  clearTimeout(findTimer);
+  if (still && marks.far_base !== 'tapped' && d >= 0.5) findTimer = setTimeout(() => runFind(findGen), 700);
 });
+$('find').onclick = () => {
+  for (const k of Object.keys(marks)) if (marks[k] === 'found') { delete taps[k]; delete marks[k]; }
+  autoFind();
+};
+
+// ---- finding the stumps ----
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+// three frames over about half a second, blended so anyone walking through drops out
+async function grabStill() {
+  const v = $('video');
+  const s = Math.min(1, 1280 / Math.max(v.videoWidth, v.videoHeight));
+  const w = Math.round(v.videoWidth * s), h = Math.round(v.videoHeight * s);
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  const fr = [];
+  for (let i = 0; i < 3; i++) { g.drawImage(v, 0, 0, w, h); fr.push(g.getImageData(0, 0, w, h).data); if (i < 2) await sleep(250); }
+  const out = new Uint8ClampedArray(w * h * 4), [a, b, d] = fr;
+  for (let i = 0; i < out.length; i++) {
+    const p = a[i], q = b[i], r = d[i];
+    out[i] = Math.max(Math.min(p, q), Math.min(Math.max(p, q), r));
+  }
+  return { data: out, width: w, height: h };
+}
+let worker = null;
+function detect(img, opts) {
+  const here = () => { try { return findStumps(img, opts); } catch { return null; } };
+  return new Promise(resolve => {
+    try {
+      if (!worker) worker = new Worker(new URL('./stumps-worker.js', import.meta.url), { type: 'module' });
+      const id = Math.random();
+      const give = r => { clearTimeout(t); resolve(r); };
+      const t = setTimeout(() => { worker.terminate(); worker = null; give(here()); }, 10000);
+      worker.onmessage = e => { if (e.data.id === id) give(e.data.result || null); };
+      worker.onerror = () => { worker = null; give(here()); };
+      const copy = new Uint8ClampedArray(img.data);
+      worker.postMessage({ id, width: img.width, height: img.height, data: copy, opts }, [copy.buffer]);
+    } catch { resolve(here()); }
+  });
+}
+async function autoFind() {
+  if (mode !== 'calibrate' || !$('video').videoWidth) return;
+  const gen = ++findGen;
+  finding = true; updateCal();
+  try {
+    still = await grabStill();
+    if (gen === findGen) await runFind(gen);
+  } finally {
+    if (gen === findGen) { finding = false; updateCal(); }
+  }
+}
+async function runFind(gen) {
+  if (!still || mode !== 'calibrate') return;
+  const dist = Number($('dist').value);
+  const r = await detect(still, { pitchYards: session.pitch_yards, distance: dist >= 0.5 ? dist : undefined });
+  if (gen !== findGen || mode !== 'calibrate' || !r) return;
+  lastFind = r;
+  const pt = p => [Number(p[0].toFixed(4)), Number(p[1].toFixed(4))];
+  // never overwrite a mark placed by hand
+  if (r.near.ok && marks.near_base !== 'tapped' && marks.near_top !== 'tapped') {
+    taps.near_base = pt(r.near.base); taps.near_top = pt(r.near.top); marks.near_base = marks.near_top = 'found';
+  }
+  if (r.far.ok && marks.far_base !== 'tapped' && taps.near_base) { taps.far_base = pt(r.far.base); marks.far_base = 'found'; }
+  updateCal();
+}
 $('caldone').onclick = async () => {
   if (!calCam) return;
-  const calibration = { ...taps, camera_distance_m: Number($('dist').value) };
+  findGen++;
+  const calibration = { ...taps, camera_distance_m: Number($('dist').value), marks: { ...marks } };
+  if (lastFind) calibration.found = { near: Math.round(lastFind.near.score), far: Math.round(lastFind.far.score), far_sure: lastFind.far.ok };
   // a still of the empty net helps pick out the batter later
   const v = $('video'), c = document.createElement('canvas');
   c.width = v.videoWidth; c.height = v.videoHeight;
@@ -238,7 +327,7 @@ $('caldone').onclick = async () => {
   await store.putSession(session);
   startRecording();
 };
-$('calcancel').onclick = () => { taps = {}; calCam = null; startRecording(); };
+$('calcancel').onclick = () => { findGen++; finding = false; taps = {}; calCam = null; startRecording(); };
 $('recal').onclick = () => {
   if (rec) { setMsg('Recording a ball: tap Recalibrate again once it has finished.'); return; }
   loopOn = false;
@@ -254,6 +343,7 @@ function pickMime() {
 function startRecording() {
   mode = 'record';
   drawOverlay();
+  $('find').classList.add('hidden');
   $('calbtns').classList.add('hidden');
   $('recbtns').classList.remove('hidden');
   $('count').classList.remove('hidden');

@@ -111,3 +111,4 @@ svg.pitchmap { width: 90px; height: 160px; flex: none; }
 .distbox { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: #fff; font-weight: 600; min-width: 0; }
 .distbox input { width: 5.2em; min-height: 36px; padding: 4px 8px; font-size: 17px; background: #fff; color: #000; border-radius: 8px; border: 2px solid var(--yellow); }
 .distbox input:invalid, .distbox input.need { border-color: #ff5a5a; }
+.hudbtn { flex: none; min-height: 32px; padding: 4px 10px; font-size: 13px; font-weight: 600; color: #fff; background: rgba(0, 0, 0, .35); border: 1px solid #fff8; border-radius: 8px; }
