@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d244d">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="favicon.png">
+<title>Sign up · NHCC Nets</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="bar"><a href="./" class="mark" style="text-decoration:none">NH</a><div><h1>Sign up for nets videos</h1><div class="sub">Newby Hall Cricket Club</div></div></header>
+<main>
+  <div id="form" class="card">
+    <p class="muted">Sign up to watch back your balls from nets, with speed and where they pitched. Parents and guardians sign up for juniors.</p>
+    <label for="email">Your email address</label>
+    <input id="email" type="text" inputmode="email" autocomplete="email" autocapitalize="none">
+    <label for="name">Your name</label>
+    <input id="name" type="text" autocomplete="name">
+    <label style="display:flex;gap:10px;align-items:center;font-weight:500"><input id="self" type="checkbox" checked style="width:22px;height:22px"> I’ll be in the nets myself</label>
+    <label style="margin-top:16px">Children you’re signing up (under 18)</label>
+    <div id="kids"></div>
+    <button id="addKid" class="ghost" type="button">+ Add a child</button>
+    <label style="display:flex;gap:10px;align-items:flex-start;font-weight:500;margin-top:18px">
+      <input id="consent" type="checkbox" style="width:22px;height:22px;flex:none;margin-top:2px">
+      <span>I’ve read the <a href="privacy.html" target="_blank" rel="noopener">nets privacy notice</a> and agree to nets clips of me, and of any children I’ve added, being kept and shown as it describes.</span>
+    </label>
+    <button id="go" class="yellow full" style="margin-top:16px">Sign up</button>
+    <div id="msg" class="notice error hidden"></div>
+  </div>
+  <div id="code" class="card hidden">
+    <h2>Check your email</h2>
+    <p class="muted" id="codeNote"></p>
+    <label for="c">6-digit code</label>
+    <input id="c" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
+    <button id="verify" class="yellow full" style="margin-top:12px">Finish signing up</button>
+    <div id="msg2" class="notice error hidden"></div>
+  </div>
+  <div id="done" class="card hidden">
+    <h2>You’re signed up</h2>
+    <p class="muted" id="doneNote"></p>
+    <a class="btn yellow full" href="clips.html">Go to my clips</a>
+  </div>
+</main>
+<script type="module" src="js/signup.js"></script>
+</body>
+</html>

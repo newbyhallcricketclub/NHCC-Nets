@@ -1,0 +1,139 @@
+// End-to-end checks of the Worker against in-memory storage: node worker/test/api.test.mjs
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import worker from '../src/index.js';
+import { MockR2 } from './mock-r2.mjs';
+
+const env = { BUCKET: new MockR2(), NETS_SECRET: 'test-secret', COACHES: 'coach@example.com', APP_ORIGINS: 'https://app.example' };
+const codes = {};
+const log = console.log;
+console.log = (...a) => { const s = a.join(' '); const m = s.match(/to=(\S+) .*Your code is (\d{6})/s); if (m) codes[m[1]] = m[2]; else log(...a); };
+const O = 'https://nets.test';
+async function call(method, path, { token, body, headers = {}, raw } = {}) {
+  const h = { ...headers };
+  if (token) h.Authorization = `Bearer ${token}`;
+  let b = body;
+  if (body && !raw) { h['Content-Type'] = 'application/json'; b = JSON.stringify(body); }
+  const r = await worker.fetch(new Request(O + path, { method, headers: h, body: b }), env);
+  const ct = r.headers.get('Content-Type') || '';
+  return { status: r.status, headers: r.headers, data: ct.includes('json') ? await r.json() : await r.arrayBuffer() };
+}
+async function signupAndLogin(email, body) {
+  let r = await call('POST', '/api/signup', { body: { email, consent: true, ...body } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  r = await call('POST', '/api/verify', { body: { email, code: codes[email.trim().toLowerCase()] } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  return r.data;
+}
+const internalKey = () => {
+  const d = crypto.createHmac('sha256', 'test-secret').update('nhcc-nets:process').digest();
+  return crypto.createHmac('sha256', d).update('v1').digest('hex');
+};
+
+// sign-up rules
+let r = await call('POST', '/api/signup', { body: { email: 'x@example.com', name: 'X', self: true } });
+assert.equal(r.status, 400); assert.match(r.data.error, /privacy/);
+r = await call('POST', '/api/signup', { body: { email: 'not-an-email', name: 'X', self: true, consent: true } });
+assert.equal(r.status, 400);
+
+const parent = await signupAndLogin('Parent@Example.com ', { name: 'Pat Parent', self: false, juniors: ['Jo Junior', 'Sam Junior'] });
+assert.equal(parent.me.players.length, 2); assert.ok(parent.me.players.every(p => p.junior)); assert.equal(parent.me.role, 'player');
+const adult = await signupAndLogin('adult@example.com', { name: 'Alex Adult', self: true });
+const coach = await signupAndLogin('coach@example.com', { name: 'Chris Coach' });
+assert.equal(coach.me.role, 'coach');
+
+// wrong codes are limited
+await call('POST', '/api/login', { body: { email: 'adult@example.com' } });
+await new Promise(res => setTimeout(res, 10));
+r = await call('POST', '/api/verify', { body: { email: 'adult@example.com', code: '000000' } });
+assert.equal(r.status, 400);
+
+// players can't see coach things
+r = await call('GET', '/api/sessions', { token: adult.token });
+assert.equal(r.status, 403);
+r = await call('GET', '/api/sessions');
+assert.equal(r.status, 401);
+
+// coach uploads a session
+const sid = '202702211830-net1';
+r = await call('PUT', `/api/sessions/${sid}`, { token: coach.token, body: { net: 'Net 1', date: '2027-02-21', clips: [] } });
+assert.equal(r.status, 200);
+r = await call('PUT', `/api/sessions/${sid}/clips/c001.mp4`, { token: coach.token, body: new Uint8Array([1, 2, 3]), raw: true, headers: { 'Content-Type': 'video/mp4' } });
+assert.equal(r.status, 200);
+r = await call('POST', `/api/sessions/${sid}/process`, { token: coach.token });
+assert.equal(r.status, 200);
+
+// processing picks it up and writes results
+r = await call('GET', '/internal/pending', { headers: { 'X-Nets-Key': 'wrong' } });
+assert.equal(r.status, 401);
+r = await call('GET', '/internal/pending', { headers: { 'X-Nets-Key': internalKey() } });
+assert.deepEqual(r.data.process, [sid]);
+const ball = { ok: true, speed_mph: 52.3, speed_kmh: 84.2, bounce: { d: 14, x: 0.1, from_batter_stumps: 6.1 }, full_toss: false };
+const results = { session: { id: sid, net: 'Net 1', date: '2027-02-21' }, pitch_m: 20.12, clips: [
+  { id: 'c001', status: 'delivery', hidden: false, ball, view: 'view/c001.mp4', poster: 'img/c001.jpg', recorded_at: '2027-02-21T18:31:00Z' },
+  { id: 'c002', status: 'ball_not_tracked', hidden: true, view: 'view/c002.mp4', poster: 'img/c002.jpg', recorded_at: '2027-02-21T18:32:00Z' },
+  { id: 'c003', status: 'delivery', hidden: false, ball, view: 'view/c003.mp4', poster: 'img/c003.jpg', recorded_at: '2027-02-21T18:33:00Z' }],
+  bowler_groups: [], batter_stints: [], batter_groups: [] };
+const put = (k, b, ct) => call('PUT', `/internal/file?key=${encodeURIComponent(k)}`, { headers: { 'X-Nets-Key': internalKey(), 'Content-Type': ct }, body: b, raw: true });
+await put(`sessions/${sid}/out/results.json`, JSON.stringify(results), 'application/json');
+const video = new Uint8Array(1000).map((_, i) => i % 256);
+for (const c of ['c001', 'c002', 'c003']) { await put(`sessions/${sid}/out/view/${c}.mp4`, video, 'video/mp4'); await put(`sessions/${sid}/out/img/${c}.jpg`, new Uint8Array([9]), 'image/jpeg'); }
+r = await call('POST', `/internal/status?id=${sid}`, { headers: { 'X-Nets-Key': internalKey() }, body: { state: 'ready' } });
+assert.equal(r.data.state, 'ready');
+
+// coach sees results through signed links, including byte ranges for iPhones
+r = await call('GET', `/api/sessions/${sid}/results`, { token: coach.token });
+assert.equal(r.status, 200);
+const f = r.data.files;
+let u = new URL(`${f.base}view/c001.mp4?${f.query}`);
+r = await call('GET', u.pathname + u.search);
+assert.equal(r.status, 200); assert.equal(r.data.byteLength, 1000);
+r = await call('GET', u.pathname + u.search, { headers: { Range: 'bytes=100-199' } });
+assert.equal(r.status, 206); assert.equal(r.headers.get('Content-Range'), 'bytes 100-199/1000'); assert.equal(new Uint8Array(r.data)[0], 100);
+r = await call('GET', u.pathname.replace('c001', 'c002') + u.search);
+assert.equal(r.status, 200, 'prefix link covers the whole session');
+r = await call('GET', `/files/sessions/other/out/view/c001.mp4${u.search}`);
+assert.equal(r.status, 403, 'prefix link does not reach another session');
+r = await call('GET', u.pathname + u.search.replace(/s=[0-9a-f]+/, 's=00'));
+assert.equal(r.status, 403);
+
+// tagging: junior 1 bowls c001 at the adult; junior 2 bowls c002 (held back: no ball found) and bats in c003
+const [j1, j2] = parent.me.players.map(p => p.id);
+const adultId = adult.me.players[0].id;
+r = await call('GET', '/api/players', { token: coach.token });
+assert.equal(r.data.players.length, 3);
+r = await call('PUT', `/api/sessions/${sid}/tags`, { token: coach.token, body: { clips: {
+  c001: { bowler: j1, batter: adultId }, c002: { bowler: j2 }, c003: { batter: j2, bowler: 'p-made-up' } } } });
+assert.equal(r.status, 200);
+
+const mine = async who => (await call('GET', '/api/my-clips', { token: who.token })).data;
+let pc = await mine(parent);
+assert.deepEqual(pc.clips.map(c => `${c.clip}:${c.role}:${c.player_name}`).sort(), ['c001:bowler:Jo Junior', 'c003:batter:Sam Junior']);
+let ac = await mine(adult);
+assert.deepEqual(ac.clips.map(c => c.clip), ['c001'], 'the adult sees c001 as batter, with the junior bowling');
+const cc = await mine(coach);
+assert.equal(cc.clips.length, 0);
+u = new URL(pc.clips[0].view_url);
+r = await call('GET', u.pathname + u.search);
+assert.equal(r.status, 200);
+u = new URL(pc.clips[0].view_url.replace(/c00\d\.mp4/, 'c002.mp4'));
+r = await call('GET', u.pathname + u.search);
+assert.equal(r.status, 403, 'a single-clip link cannot be bent to another clip');
+
+// coach keeps the held-back clip: now the parent sees it; hiding c003 removes it
+r = await call('PUT', `/api/sessions/${sid}/tags`, { token: coach.token, body: { clips: {
+  c001: { bowler: j1, batter: adultId }, c002: { bowler: j2, keep: true }, c003: { batter: j2, hide: true } } } });
+pc = await mine(parent);
+assert.deepEqual(pc.clips.map(c => c.clip).sort(), ['c001', 'c002']);
+
+// learning is queued after tagging
+r = await call('GET', '/internal/pending', { headers: { 'X-Nets-Key': internalKey() } });
+assert.deepEqual(r.data.learn, [sid]);
+
+// CORS only for the app's own address
+let rr = await worker.fetch(new Request(O + '/api', { headers: { Origin: 'https://app.example' } }), env);
+assert.equal(rr.headers.get('Access-Control-Allow-Origin'), 'https://app.example');
+rr = await worker.fetch(new Request(O + '/api', { headers: { Origin: 'https://evil.example' } }), env);
+assert.equal(rr.headers.get('Access-Control-Allow-Origin'), null);
+
+log('all worker checks passed');

@@ -11,11 +11,26 @@ It runs on iPhone, iPad and Android as a web app: no app store, nothing to pay.
 
 | Folder | What it is |
 |---|---|
-| `docs/` | The web app, served by GitHub Pages: recorder, tagging page and "My clips" |
+| `docs/` | The web app, served by GitHub Pages: recorder, sign-up, tagging, "My clips", privacy notice |
 | `processing/` | The processing engine (Python): ball tracking, speed, bounce, grouping players |
+| `worker/` | The club's private storage and logins (a Cloudflare Worker with an R2 bucket) |
+| `setup/` | The small script that sends login codes from the club Gmail |
+| `.github/workflows/` | Tests, automatic processing every 30 minutes, deploying the Worker |
 
 No footage, names or tags are ever stored in this repository. Clips, results and the
-players list will live in the club's private storage, behind a login.
+players list live in the club's private storage, behind a login. Setup steps: `SETUP.md`.
+
+## Who sees what
+
+- People **sign up** (name, email, agreeing to the nets privacy notice). Parents sign up
+  juniors. Only signed-up people appear in the tagging list.
+- Every clip is kept, but a clip can only be watched by someone **tagged in it**: the
+  bowler or the batter (a junior's clips by the parent who signed them up). So a tagged
+  batter also sees the untagged bowler in their clip, and the other way round.
+- Clips where no ball was found (batters walking in, people walking past) are held back;
+  a coach can keep any that were real balls, or hide clips that weren't.
+- Coaches (emails listed in the `COACHES` secret) upload and tag, and can see everything.
+- Videos are served through links that only open that clip and expire after 12 hours.
 
 ## At nets
 
@@ -26,7 +41,9 @@ players list will live in the club's private storage, behind a login.
    A magnifier helps you place each mark.
 4. **Start recording**. A clip is saved each time a bowler runs in. **Record now** catches
    anything it misses; **Delete last** removes a false start.
-5. **End** when you're done. Clips stay on the phone until they're uploaded.
+5. **End** when you're done. Clips stay on the phone until a coach taps **Upload**
+   (best on WiFi). Processing starts by itself within half an hour, and the session then
+   appears on the tagging page.
 
 Keep the phone on charge or a power bank: the screen stays on for the whole session.
 
@@ -59,8 +76,10 @@ A session folder is what the recorder produces: `session.json` (net, pitch lengt
 taps, clip list), `clips/` and `empty.jpg`. Results go to `out/` (`results.json`, viewing
 copies with the ball's path drawn on, thumbnails).
 
-## Still to come
+## Tests
 
-- Private storage and logins (Cloudflare): uploads from the recorder, emailed login codes,
-  each player sees only their own clips, juniors through a parent's email.
-- Processing starting automatically on GitHub Actions when an upload finishes.
+```
+python processing/tests/test_flight.py     # speed and bounce on synthetic flights
+node worker/test/api.test.mjs              # sign-up, logins, uploads, tags, who sees what
+node worker/test/local.mjs                 # run the Worker locally with in-memory storage
+```

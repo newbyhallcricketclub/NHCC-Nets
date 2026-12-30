@@ -6,6 +6,8 @@
 // and up the pitch, short of the batter). A clip starts when movement appears in the near
 // zone after a quiet spell, and is kept once that movement carries on up into the delivery
 // zone. Someone walking back towards the camera goes the other way, so their clip is dropped.
+// People outside the net, and batters walking in, are weeded out later by processing: it
+// only follows people whose feet are inside the net, and holds back clips with no ball.
 
 export class BowlerTrigger {
   constructor(opts = {}) {
@@ -26,17 +28,19 @@ export class BowlerTrigger {
   feed(gray, w, h, t) {
     if (!this.prev || this.prev.length !== gray.length) { this.prev = gray.slice(); return; }
     const yD = Math.floor(h * 0.30), yN = Math.floor(h * 0.58);
-    let cn = 0, cd = 0;
+    let cn = 0, cd = 0, tn = 0, td = 0;
     for (let y = yD; y < h; y++) {
       const row = y * w;
+      const near = y >= yN;
       for (let x = 0; x < w; x++) {
         const i = row + x;
-        if (Math.abs(gray[i] - this.prev[i]) > 18) { if (y >= yN) cn++; else cd++; }
+        if (near) tn++; else td++;
+        if (Math.abs(gray[i] - this.prev[i]) > 18) { if (near) cn++; else cd++; }
       }
     }
     this.prev.set(gray);
     // b: near zone, m: delivery zone (fractions of pixels that changed)
-    const b = cn / ((h - yN) * w), m = cd / ((yN - yD) * w);
+    const b = tn ? cn / tn : 0, m = td ? cd / td : 0;
     this.last = { b, m };
     this.hist.push({ t, b, m });
     while (this.hist.length && this.hist[0].t < t - 3) this.hist.shift();

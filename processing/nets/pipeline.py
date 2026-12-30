@@ -30,6 +30,10 @@ from .flight import fit
 from .people import bowler_signature, batter_signature, batter_box
 from . import grouping
 
+WALKING = 1.6             # m/s: slower than this with no ball delivered = someone walking through
+# Clips without a ball in flight are held back from players. The tagging page lists them
+# separately so a coach can keep any that really were deliveries.
+HIDDEN = ("no_bowler", "walk_through", "ball_not_tracked")
 NAVY = (77, 36, 13)       # BGR
 YELLOW = (0, 204, 255)
 RED = (40, 40, 230)
@@ -81,7 +85,7 @@ def process_clip(args):
         e = cv2.imread(args["empty"])
         if e is not None:
             empty = cv2.resize(e, (W, H), interpolation=cv2.INTER_AREA)
-    sc = Scene(frames, fps=fps_of(ts))
+    sc = Scene(frames, fps=fps_of(ts), cam=cam)
     entry = sc.entry_frame()
     result = {"id": cid, "frames": len(frames), "fps": round(fps_of(ts), 2), "duration": round(float(ts[-1]), 2)}
     if entry is None:
@@ -90,7 +94,15 @@ def process_clip(args):
     else:
         path = track_ball(sc, start=entry)
         res = fit(cam, path, ts) if path else None
-        result["status"] = "delivery" if (res and res["ok"]) else "ball_not_tracked"
+        sp = sc.approach_speed()
+        result["approach_speed"] = round(sp, 2) if sp is not None else None
+        if res and res["ok"]:
+            result["status"] = "delivery"
+        elif sp is not None and sp < WALKING:
+            result["status"] = "walk_through"     # e.g. a batter walking down to the crease
+        else:
+            result["status"] = "ball_not_tracked"
+    result["hidden"] = result["status"] in HIDDEN
     if res:
         result["ball"] = res
     bsig = bowler_signature(sc) if entry is not None else None
@@ -157,8 +169,9 @@ def process_session(session_dir, library=None, workers=None, max_frames=None, lo
         ex.shutdown()
 
     lib = (library or {}).get("players", [])
+    shown = [not r.get("hidden") for r in results]
     # bowlers: group lookalikes within the session, then suggest names
-    bsigs = [s["bowler"] for s in sigs]
+    bsigs = [s["bowler"] if ok else None for s, ok in zip(sigs, shown)]
     bgroups = []
     for k, g in enumerate(grouping.cluster(bsigs, grouping.BOWLER_SAME)):
         gid = f"B{k + 1}"
@@ -168,8 +181,9 @@ def process_session(session_dir, library=None, workers=None, max_frames=None, lo
         bgroups.append({"id": gid, "clips": [results[i]["id"] for i in g],
                         "suggest": grouping.suggest(msig, lib, "bowler")})
     # batters: stints of consecutive clips, then group stints that look alike
-    tsigs = [s["batter"] for s in sigs]
-    stints = grouping.batter_stints(results, tsigs)
+    tsigs = [s["batter"] if ok else None for s, ok in zip(sigs, shown)]
+    vis = [i for i, ok in enumerate(shown) if ok]
+    stints = [[vis[k] for k in st] for st in grouping.batter_stints([results[i] for i in vis], [tsigs[i] for i in vis])]
     ssigs = [grouping.mean_sig([tsigs[i] for i in st]) for st in stints]
     tgroups = []
     stint_rows = []
@@ -208,6 +222,8 @@ def learn(session_dir, library, tags):
     players = {p["id"]: p for p in library.setdefault("players", [])}
     date = json.loads((sd / "session.json").read_text()).get("date")
     for cid, t in tags.get("clips", {}).items():
+        if t.get("hide"):
+            continue
         s = sigs.get(cid) or {}
         for role in ("bowler", "batter"):
             pid = t.get(role)
