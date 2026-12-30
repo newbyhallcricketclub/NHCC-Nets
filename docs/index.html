@@ -15,6 +15,8 @@
 <body>
 <header class="bar"><span class="mark">NH</span><div><h1>NHCC Nets</h1><div class="sub">Newby Hall Cricket Club</div></div></header>
 <main>
+  <div id="who" class="muted" style="margin:0 0 12px"></div>
+  <div id="loginBox"></div>
   <div class="big-links">
     <a href="record.html"><b>Record nets</b><span class="muted">Phone or iPad on a tripod behind the bowler's stumps. Saves a clip for every ball.</span></a>
     <a href="tag.html"><b>Tag a session</b><span class="muted">Confirm who bowled and batted after the clips are processed.</span></a>
@@ -24,6 +26,32 @@
   <p class="muted" style="margin-top:20px"><a href="privacy.html">Nets privacy notice</a></p>
   <p class="muted">Tip: add this page to your home screen (Share → Add to Home Screen on iPhone and iPad, or the browser menu on Android) so it opens like an app.</p>
 </main>
+<script type="module">
+import { me, loginForm, logout } from './js/auth.js';
+const who = document.getElementById('who');
+function show(m) {
+  who.innerHTML = '';
+  const a = document.createElement('a'); a.href = '#';
+  if (m) {
+    const s = document.createElement('span');
+    s.textContent = `Logged in as ${m.name || m.email}${m.name ? ` (${m.email})` : ''}${m.role === 'coach' ? ' · coach' : ''} · `;
+    a.textContent = 'Log out';
+    a.onclick = e => { e.preventDefault(); logout(); };
+    who.append(s, a);
+  } else {
+    who.append('Not logged in · ');
+    a.textContent = 'Log in';
+    a.onclick = async e => {
+      e.preventDefault();
+      who.classList.add('hidden');
+      show(await loginForm(document.getElementById('loginBox'), { note: 'We’ll email you a code. No password needed. Parents: use the email you signed your child up with.' }));
+      who.classList.remove('hidden');
+    };
+    who.append(a);
+  }
+}
+show(await me());
+</script>
 <script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');</script>
 </body>
 </html>

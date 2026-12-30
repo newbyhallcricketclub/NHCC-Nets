@@ -1,6 +1,6 @@
 // Keeps the app's own pages available offline (handy in a sports hall with poor signal).
 // Clips and results are never cached here.
-const CACHE = 'nhcc-nets-v3';
+const CACHE = 'nhcc-nets-v4';
 const SHELL = ['./', 'index.html', 'record.html', 'tag.html', 'clips.html', 'css/app.css',
   'js/recorder.js', 'js/trigger.js', 'js/store.js', 'js/config.js', 'js/data.js', 'js/tag.js', 'js/clips.js',
   'js/auth.js', 'js/signup.js', 'signup.html', 'privacy.html',
