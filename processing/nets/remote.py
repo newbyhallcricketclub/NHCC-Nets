@@ -124,10 +124,11 @@ def process_one(api, sid, lib):
             api.put_file(pre + "out/" + rel, p.read_bytes(), CTYPES.get(p.suffix, "application/octet-stream"))
         with ThreadPoolExecutor(8) as ex:
             list(ex.map(push, files))
+        out_bytes = sum(p.stat().st_size for p in files)
     n = len(doc["clips"])
     balls = sum(1 for c in doc["clips"] if not c.get("hidden"))
     api.status(sid, {"state": "ready", "processed_at": now(), "clips": n, "balls": balls,
-                     "seconds": round(time.time() - t0)})
+                     "seconds": round(time.time() - t0), "out_bytes": out_bytes})
     print(f"  {sid}: {n} clips, {balls} balls, {round(time.time() - t0)}s")
 
 

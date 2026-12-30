@@ -32,6 +32,12 @@ players list live in the club's private storage, behind a login. Setup steps: `S
 - Coaches (emails listed in the `COACHES` secret) upload and tag, and can see everything.
 - Videos are served through links that only open that clip and expire after 12 hours.
 
+## Staying free
+
+R2 storage is free up to 10 GB. The tagging page shows how much is used, coaches are
+emailed as it passes 80%, 90% and 100%, and old sessions can be deleted from the tagging
+page. A Cloudflare budget alert also emails the club Gmail at the first charge.
+
 ## At nets
 
 1. Tripod about 4 m behind the bowler's stumps, about 1.3–1.5 m up, phone upright,

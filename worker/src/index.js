@@ -15,6 +15,8 @@
 const NOTICE_VERSION = 'nets-2027-v1';
 const TOKEN_DAYS = 60;
 const LINK_HOURS = 12;
+const FREE_BYTES = 10e9;                 // R2's free storage allowance (10 GB); charges start above it
+const WARN_AT = [0.8, 0.9, 1.0];         // email the coaches as storage passes 80%, 90% and 100% of it
 const enc = new TextEncoder();
 
 export default {
@@ -62,6 +64,7 @@ async function route(req, env, url) {
     return json({ players: pl.players.map(({ id, name, junior }) => ({ id, name, junior })) });
   }
   if (p === '/api/sessions' && m === 'GET') return listSessions(env);
+  if (p === '/api/storage' && m === 'GET') return json(await storageUse(env));
   const sm = p.match(/^\/api\/sessions\/([A-Za-z0-9_-]{1,64})(?:\/(.*))?$/);
   if (sm) {
     const [, sid, rest = ''] = sm;
@@ -76,9 +79,11 @@ async function route(req, env, url) {
     if (rest === 'empty.jpg' && m === 'PUT') { await putBody(env, base + 'empty.jpg', req); return json({ ok: true }); }
     const cm = rest.match(/^clips\/([A-Za-z0-9_-]{1,40}\.(mp4|webm|mov))$/);
     if (cm && m === 'PUT') { await putBody(env, base + 'clips/' + cm[1], req); return json({ ok: true }); }
+    if (rest === '' && m === 'DELETE') return deleteSession(env, sid, me);
     if (rest === 'process' && m === 'POST') {
       // called when an upload finishes, and by the tagging page's "Process now" button
-      await setStatus(env, sid, { state: 'uploaded', uploaded_at: now(), error: null });
+      await setStatus(env, sid, { state: 'uploaded', uploaded_at: now(), error: null, clip_bytes: await prefixBytes(env, base + 'clips/') });
+      await checkStorage(env);
       const started = await startProcessing(env, `session ${sid}`);
       if (started) await setStatus(env, sid, { started_at: now() });
       return json({ ok: true, started });
@@ -286,6 +291,71 @@ async function myClips(env, me, url) {
   return json({ players: mine.map(({ id, name, junior }) => ({ id, name, junior })), clips: out });
 }
 
+// ---------------- storage use, alerts and clearing out ----------------
+
+async function prefixBytes(env, prefix) {
+  let total = 0, cursor;
+  do {
+    const r = await env.BUCKET.list({ prefix, cursor });
+    for (const o of r.objects) total += o.size;
+    cursor = r.truncated ? r.cursor : undefined;
+  } while (cursor);
+  return total;
+}
+
+// Clips and processed files per session are recorded when uploaded and processed, so the
+// total can be added up from the sessions' status files without listing every object.
+async function storageUse(env) {
+  const sessions = JSON.parse(await (await listSessions(env)).text());
+  const bytes = sessions.reduce((t, s) => t + (s.clip_bytes || 0) + (s.out_bytes || 0), 0) + 5e6;   // + accounts, indexes
+  const free = Number(env.STORAGE_FREE_BYTES || FREE_BYTES);
+  return { bytes, free_bytes: free, percent: Math.round((bytes / free) * 1000) / 10,
+    sessions: sessions.map(s => ({ id: s.id, bytes: (s.clip_bytes || 0) + (s.out_bytes || 0) })) };
+}
+
+async function checkStorage(env) {
+  const use = await storageUse(env);
+  const key = 'storage-alerts.json';
+  const st = await getJSON(env, key, { level: 0 });
+  const level = WARN_AT.filter(f => use.bytes >= f * use.free_bytes).length;
+  if (level > (st.level || 0)) {
+    const gb = (use.bytes / 1e9).toFixed(1), freeGb = (use.free_bytes / 1e9).toFixed(0);
+    const text = level >= WARN_AT.length
+      ? `NHCC Nets storage has reached ${gb} GB, past Cloudflare's free ${freeGb} GB. Cloudflare will now charge for the extra (about 1p per GB a month).\n\nTo stop it, delete old sessions on the Tag a session page.`
+      : `NHCC Nets storage is at ${gb} GB of Cloudflare's free ${freeGb} GB (${Math.round(use.percent)}%). Nothing is being charged yet.\n\nTo stay free, delete old sessions on the Tag a session page before it reaches ${freeGb} GB.`;
+    const coaches = String(env.COACHES || '').split(/[,\s]+/).filter(Boolean);
+    for (const to of coaches) {
+      try { await mail(env, to, level >= WARN_AT.length ? 'NHCC Nets: storage now being charged' : 'NHCC Nets: storage getting full', text); }
+      catch (e) { console.log('storage alert mail failed', to); }
+    }
+  }
+  if (level !== st.level) await putJSON(env, key, { level, bytes: use.bytes, at: now() });
+  return use;
+}
+
+async function deleteSession(env, sid, me) {
+  const base = `sessions/${sid}/`;
+  const tags = await getJSON(env, base + 'tags.json', { clips: {} });
+  // take this session out of every tagged player's list first
+  const touched = new Set();
+  for (const t of Object.values(tags.clips || {})) { if (t.bowler) touched.add(t.bowler); if (t.batter) touched.add(t.batter); }
+  for (const pid of touched) {
+    const key = `index/players/${pid}.json`;
+    const idx = await getJSON(env, key, null);
+    if (idx) { idx.clips = idx.clips.filter(e => e.session !== sid); await putJSON(env, key, idx); }
+  }
+  let n = 0, cursor;
+  do {
+    const r = await env.BUCKET.list({ prefix: base, cursor });
+    const keys = r.objects.map(o => o.key);
+    if (keys.length) { await env.BUCKET.delete(keys); n += keys.length; }
+    cursor = r.truncated ? r.cursor : undefined;
+  } while (cursor);
+  console.log(`session ${sid} deleted by ${me.email}: ${n} files`);
+  await checkStorage(env);
+  return json({ ok: true, deleted: n });
+}
+
 // ---------------- files ----------------
 
 async function signQuery(env, keyOrPrefix, isPrefix = false) {
@@ -385,7 +455,9 @@ async function internal(req, env, url, p) {
   if (p === '/internal/status' && req.method === 'POST') {
     const sid = url.searchParams.get('id') || '';
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(sid)) throw httpError(400, 'Bad id');
-    return json(await setStatus(env, sid, await req.json()));
+    const st = await setStatus(env, sid, await req.json());
+    if (st.out_bytes != null) await checkStorage(env);
+    return json(st);
   }
   throw httpError(404, 'Not found');
 }

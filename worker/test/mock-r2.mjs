@@ -26,7 +26,7 @@ export class MockR2 {
       body: new Response(b).body, json: async () => JSON.parse(new TextDecoder().decode(b)),
       text: async () => new TextDecoder().decode(b), arrayBuffer: async () => b.buffer };
   }
-  async delete(key) { this.m.delete(key); }
+  async delete(key) { for (const k of [].concat(key)) this.m.delete(k); }
   async list({ prefix = '', delimiter, cursor } = {}) {
     const keys = [...this.m.keys()].filter(k => k.startsWith(prefix)).sort();
     const objects = [], pre = new Set();
