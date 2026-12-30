@@ -91,6 +91,7 @@ assert.equal(r.status, 403, 'only coaches can start processing');
 r = await call('GET', '/internal/pending', { headers: { 'X-Nets-Key': 'wrong' } });
 assert.equal(r.status, 401);
 r = await call('GET', '/internal/pending', { headers: { 'X-Nets-Key': internalKey() } });
+assert((await call('GET', '//internal/pending', { headers: { 'X-Nets-Key': internalKey() } })).status === 200, 'doubled slash still reaches processing');
 assert.deepEqual(r.data.process, [sid]);
 const ball = { ok: true, speed_mph: 52.3, speed_kmh: 84.2, bounce: { d: 14, x: 0.1, from_batter_stumps: 6.1 }, full_toss: false };
 const results = { session: { id: sid, net: 'Net 1', date: '2027-02-21' }, pitch_m: 20.12, clips: [

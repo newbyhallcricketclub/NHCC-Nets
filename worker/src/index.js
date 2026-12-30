@@ -45,7 +45,8 @@ export default {
 };
 
 async function route(req, env, url) {
-  const p = url.pathname.replace(/\/+$/, '');
+  // tolerate a doubled slash (e.g. an address saved with a trailing /) and a trailing one
+  const p = url.pathname.replace(/^\/{2,}/, '/').replace(/\/+$/, '');
   const m = req.method;
   if (p === '' || p === '/api') return json({ ok: true, service: 'nhcc-nets' });
 
