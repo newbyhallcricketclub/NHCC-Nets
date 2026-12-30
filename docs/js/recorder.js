@@ -51,8 +51,8 @@ async function listSessions() {
       div.className = 'row';
       div.style.cssText = 'padding:8px 0;border-top:1px solid var(--line)';
       div.innerHTML = `<div class="grow"><b></b><div class="muted"></div></div><button class="ghost">Open</button>`;
-      div.querySelector('b').textContent = `${s.net} · ${new Date(s.createdAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}`;
-      div.querySelector('.muted').textContent = `${clips.length} clips · ${mb.toFixed(0)} MB${up ? ` · ${up} uploaded` : ''}`;
+      div.querySelector('b').textContent = `${s.net}, ${new Date(s.createdAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}`;
+      div.querySelector('.muted').textContent = `${clips.length} clips (${mb.toFixed(0)} MB)${up ? `, ${up} uploaded` : ''}`;
       div.querySelector('button').onclick = () => openExport(s.id);
       box.appendChild(div);
     }
@@ -135,7 +135,7 @@ function calPrompt() {
   if (nxt && lastFind && !lastFind.near.ok && !Object.keys(taps).length)
     return "Couldn't find the stumps, so tap them (or clear the net and tap Find stumps). " + nxt[1];
   if (nxt && nxt[0] === 'far_base' && found)
-    return 'Found the near stumps. ' + (Number($('dist').value) >= 0.5 ? '' : 'Enter the distance below and I\'ll look for the far ones, or ') + nxt[1].replace('Tap', 'tap');
+    return 'Found the near stumps. ' + (Number($('dist').value) >= 0.5 ? nxt[1] : 'Enter the distance below and I\'ll look for the far ones, or ' + nxt[1].replace('Tap', 'tap'));
   if (nxt) return (Object.keys(taps).length ? '' : 'Clear the net. Line the stumps up roughly in the boxes, then: ') + nxt[1];
   if (!(Number($('dist').value) >= 0.5)) return 'Now measure from the near middle stump to the spot under the phone, and enter it below.';
   if (!calCam) return "Those taps and that distance don't fit together. Check the distance, or Undo and tap again.";
@@ -466,9 +466,9 @@ async function openExport(id) {
   shareIdx = 0;
   $('setup').classList.add('hidden');
   $('export').classList.remove('hidden');
-  $('exTitle').textContent = `${exSession.net} · ${exSession.date}`;
+  $('exTitle').textContent = exSession.net;
   const mb = exClips.reduce((t, c) => t + c.size, 0) / 1e6;
-  $('exSub').textContent = `${exClips.length} clips · ${mb.toFixed(0)} MB`;
+  $('exSub').textContent = `${new Date(exSession.date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}, ${exClips.length} clips (${mb.toFixed(0)} MB)`;
   const left = exClips.filter(c => !c.uploaded).length;
   if (!api()) {
     $('upNote').textContent = "Uploading isn't switched on yet. Your clips are safe on this phone until it is.";

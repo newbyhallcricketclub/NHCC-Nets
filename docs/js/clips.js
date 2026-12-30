@@ -39,30 +39,42 @@ async function init() {
 
 function note(t, err) { const n = $('note'); n.textContent = t; n.classList.remove('hidden'); n.classList.toggle('error', !!err); }
 
-function stat(big, small) {
-  const d = document.createElement('div'); d.className = 'stat';
-  d.innerHTML = '<b></b><span></span>';
-  d.querySelector('b').textContent = big; d.querySelector('span').textContent = small;
+// scoreboard-style figure: big number, small unit, label underneath
+function stat(big, unit, label, empty = false) {
+  const d = document.createElement('div'); d.className = 'stat' + (empty ? ' empty' : '');
+  const b = document.createElement('b'); b.textContent = big;
+  if (unit) { const u = document.createElement('small'); u.textContent = unit; b.appendChild(u); }
+  const s = document.createElement('span'); s.textContent = label;
+  d.append(b, s);
   return d;
 }
 
 function render() {
   const who = $('who').value;
-  $('fBowl').className = role === 'bowler' ? 'grow' : 'ghost grow';
-  $('fBat').className = role === 'batter' ? 'grow' : 'ghost grow';
+  $('fBowl').classList.toggle('on', role === 'bowler'); $('fBowl').setAttribute('aria-pressed', role === 'bowler');
+  $('fBat').classList.toggle('on', role === 'batter'); $('fBat').setAttribute('aria-pressed', role === 'batter');
   const mine = items.filter(i => i.player === who && i.role === role);
   const sp = mine.map(i => i.ball && i.ball.speed_mph).filter(Boolean);
-  $('totals').textContent = mine.length
-    ? `${mine.length} ball${mine.length > 1 ? 's' : ''}` + (role === 'bowler' && sp.length ? ` · fastest ${Math.round(Math.max(...sp))} mph · average ${Math.round(sp.reduce((a, b) => a + b, 0) / sp.length)} mph` : '')
-    : `No ${role === 'bowler' ? 'bowling' : 'batting'} clips yet. Clips appear once a coach has tagged the session.`;
+  const totals = $('totals'); totals.innerHTML = '';
+  if (mine.length) {
+    totals.appendChild(stat(String(mine.length), '', mine.length > 1 ? 'balls' : 'ball'));
+    if (role === 'bowler' && sp.length) {
+      totals.appendChild(stat(String(Math.round(Math.max(...sp))), 'mph', 'fastest'));
+      totals.appendChild(stat(String(Math.round(sp.reduce((a, b) => a + b, 0) / sp.length)), 'mph', 'average'));
+    }
+  } else {
+    const p = document.createElement('p'); p.className = 'muted'; p.style.margin = '0';
+    p.textContent = `No ${role === 'bowler' ? 'bowling' : 'batting'} clips yet. They appear here once a coach has tagged the session, usually the day after nets.`;
+    totals.appendChild(p);
+  }
   const list = $('list'); list.innerHTML = '';
   let lastDay = '';
   for (const i of mine) {
     const day = i.date || (i.recorded_at || '').slice(0, 10);
     if (day !== lastDay) {
-      const h = document.createElement('h3');
-      h.style.cssText = 'font-size:15px;margin:18px 0 8px';
-      h.textContent = `${new Date(day).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })} · ${i.net}`;
+      const h = document.createElement('h3'); h.className = 'day';
+      h.textContent = new Date(day).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) + ' ';
+      if (i.net) { const n = document.createElement('span'); n.textContent = i.net; h.appendChild(n); }
       list.appendChild(h);
       lastDay = day;
     }
@@ -73,13 +85,13 @@ function render() {
     card.appendChild(v);
     const row = document.createElement('div'); row.className = 'stats';
     if (i.ball) {
-      row.appendChild(stat(`${Math.round(i.ball.speed_mph)} mph`, `${Math.round(i.ball.speed_kmh)} km/h`));
+      row.appendChild(stat(String(Math.round(i.ball.speed_mph)), 'mph', `${Math.round(i.ball.speed_kmh)} km/h`));
       const from = i.ball.bounce.from_batter_stumps;
-      row.appendChild(stat(i.ball.full_toss ? 'Full toss' : `${from.toFixed(1)} m`, i.ball.full_toss ? '' : lengthLabel(from)));
+      row.appendChild(i.ball.full_toss ? stat('Full', '', 'toss') : stat(from.toFixed(1), 'm', lengthLabel(from)));
       const g = document.createElement('div'); g.className = 'grow'; row.appendChild(g);
       row.appendChild(pitchMap(i.ball, i.pitch_m || 20.12));
     } else {
-      row.appendChild(stat('—', 'no speed for this ball'));
+      row.appendChild(stat('–', '', 'no speed for this ball', true));
     }
     card.appendChild(row);
     list.appendChild(card);

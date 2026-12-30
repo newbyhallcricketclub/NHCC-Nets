@@ -22,12 +22,12 @@ async function init() {
     const ready = sessions.filter(s => s.state === 'ready' || localMode);
     const waiting = sessions.filter(s => s.state && s.state !== 'ready');
     if (waiting.length) showWaiting(waiting);
-    if (!ready.length) { if (!waiting.length) note('No sessions yet.'); return; }
+    if (!ready.length) { if (!waiting.length) note('No sessions yet. Record nets and upload the clips, and the session appears here to tag once it’s processed.'); return; }
     $('pick').classList.remove('hidden');
     for (const s of ready) {
       const o = document.createElement('option');
       o.value = s.id;
-      o.textContent = `${s.id}${s.tags_at ? ' (tagged)' : ''}${s.balls != null ? ` · ${s.balls} balls` : ''}`;
+      o.textContent = sessionName(s) + (s.balls != null ? `, ${s.balls} ball${s.balls === 1 ? '' : 's'}` : '') + (s.tags_at ? ' (tagged)' : '');
       $('sess').appendChild(o);
     }
     $('sess').onchange = () => load($('sess').value);
@@ -142,8 +142,16 @@ async function load(id) {
     if (g && g.suggest[0] && g.suggest[0].confidence === 'high') choice.stint[s.id] = g.suggest[0].player;
   }
   const s = R.session || {};
-  $('sub').textContent = `${s.net || ''} · ${s.date || ''}`;
+  $('sub').textContent = [s.net, s.date && new Date(s.date).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })].filter(Boolean).join(', ');
   render();
+}
+
+// "202612301054-net1" -> "Wed 30 Dec, 10:54, Net 1"
+function sessionName(s) {
+  const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})-net(\d+)/.exec(s.id || '');
+  if (!m) return s.id;
+  const d = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+  return `${d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}, ${m[4]}:${m[5]}, ${s.net || 'Net ' + m[6]}`;
 }
 
 const clipById = id => R.clips.find(c => c.id === id);
@@ -220,7 +228,7 @@ function openViewer(items, start) {
 
   const show = () => {
     const { c, action } = items[i];
-    title.textContent = `${items.length > 1 ? `${i + 1} of ${items.length} · ` : ''}${speed(c) || 'no speed'}`;
+    title.textContent = `${items.length > 1 ? `${i + 1} of ${items.length}: ` : ''}${speed(c) || 'no speed'}`;
     vid.poster = fileUrl(c.poster); vid.src = fileUrl(c.view);
     vid.play().catch(() => {});
     for (const [f, im, src] of [[bf, bi, c.thumb_bowler], [tf, ti, c.thumb_batter]]) {
@@ -259,13 +267,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
 
 function render() {
   const shown = R.clips.filter(c => !c.hidden), held = R.clips.filter(c => c.hidden);
-  const ok = R.clips.filter(c => c.ball && c.ball.ok).length;
+  const ok = shown.filter(c => c.ball && c.ball.ok).length;
   $('summary').classList.remove('hidden');
   $('summary').innerHTML = '';
-  $('summary').append(el('b', '', `${shown.length} balls · speed and bounce for ${ok}`),
+  $('summary').append(el('h2', '', shown.length ? `${shown.length} ball${shown.length === 1 ? '' : 's'}, ${ok} with speed and bounce` : 'No balls found in this session'),
     el('div', 'muted', 'Check each group is one person and pick their name. Tap a picture to see it bigger and play the clip; from there you can take it out of the group if it’s someone else or isn’t a ball. Only people who’ve signed up can be named.'));
 
-  const bw = $('bowlers'); bw.innerHTML = ''; if (shown.length) { bw.appendChild(el('h2', '', 'Bowlers')); bw.lastChild.style.fontSize = '16px'; }
+  const bw = $('bowlers'); bw.innerHTML = ''; if (shown.length) { bw.appendChild(el('h2', 'section-title', 'Bowlers')); }
   for (const g of R.bowler_groups) {
     const inGroup = g.clips.filter(cid => !outOfGroup.has(cid));
     if (!inGroup.length) continue;
@@ -282,17 +290,17 @@ function render() {
   }
   const odd = shown.filter(c => outOfGroup.has(c.id));
   if (odd.length) {
-    bw.appendChild(el('h3', '', 'Taken out of a group')); bw.lastChild.style.fontSize = '15px';
+    bw.appendChild(el('h2', 'section-title', 'Taken out of a group'));
     for (const c of odd) bw.appendChild(singleClip(c, { bowlerPicker: true, batterFromStint: true, hideBox: true,
       back: () => { outOfGroup.delete(c.id); hide.delete(c.id); delete choice.clipBowler[c.id]; render(); } }));
   }
 
-  const bt = $('batters'); bt.innerHTML = ''; if (shown.some(c => !hide.has(c.id) && c.batter_stint)) { bt.appendChild(el('h2', '', 'Batters')); bt.lastChild.style.fontSize = '16px'; }
+  const bt = $('batters'); bt.innerHTML = ''; if (shown.some(c => !hide.has(c.id) && c.batter_stint)) { bt.appendChild(el('h2', 'section-title', 'Batters')); }
   R.batter_stints.forEach((s, k) => {
     const clips = s.clips.filter(cid => !hide.has(cid));
     if (!clips.length) return;
     const div = el('div', 'group');
-    div.appendChild(el('b', '', `Batting stint ${k + 1} · ${clips.length} ball${clips.length > 1 ? 's' : ''}`));
+    div.appendChild(el('b', '', `Batting stint ${k + 1}, ${clips.length} ball${clips.length > 1 ? 's' : ''}`));
     div.appendChild(thumbRow(clips.map(cid => ({ c: clipById(cid), action: null })), c => c.thumb_batter, speed));
     const g = R.batter_groups.find(x => x.id === s.group);
     const pick = pid => {

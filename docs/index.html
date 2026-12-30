@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0d244d">
+<meta name="theme-color" content="#0c2147">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="favicon.png">
@@ -13,41 +13,89 @@
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
-<header class="bar"><span class="mark">NH</span><div><h1>NHCC Nets</h1><div class="sub">Newby Hall Cricket Club</div></div></header>
+<header class="bar"><a href="./" class="mark" aria-label="NHCC Nets home"><svg viewBox="0 0 22 24" aria-hidden="true"><g fill="#0c2147"><rect x="2" y="5" width="4" height="19" rx="1.3"/><rect x="9" y="5" width="4" height="19" rx="1.3"/><rect x="16" y="5" width="4" height="19" rx="1.3"/><rect x="1.2" y="1.4" width="9.3" height="2.3" rx="1.15"/><rect x="11.5" y="1.4" width="9.3" height="2.3" rx="1.15"/></g></svg></a><div class="titles"><h1>NHCC Nets</h1><p class="sub">Newby Hall Cricket Club</p></div><a class="help" href="help.html#start" aria-label="Help">?</a></header>
 <main>
-  <div id="who" class="muted" style="margin:0 0 12px"></div>
+  <div id="account" class="account hidden"></div>
+  <section class="pitch-hero">
+    <h2 id="heroTitle">Watch your nets back</h2>
+    <p id="heroText">Every ball you bowl or face at nets, with its speed and where it pitched.</p>
+    <div class="actions" id="heroActions">
+      <a class="btn yellow" href="signup.html" id="aSignup">Sign up</a>
+      <button class="btn light" id="aLogin" type="button">Log in</button>
+    </div>
+    <svg class="strip" viewBox="0 0 360 200" role="img" aria-label="The pitch from behind the bowler’s stumps, with the ball’s path to the far stumps">
+      <path d="M30.0 200.0 L330.0 200.0 L197.5 58.7 L162.5 58.7 Z" fill="#34a56c" opacity=".55"/>
+      <path d="M81.0 160.0 L279.0 160.0 M104.1 132.0 L255.9 132.0 M162.7 61.0 L197.3 61.0 M163.6 59.9 L196.4 59.9 M63.5 181.2 L104.1 132.0 M162.7 61.0 L164.0 59.4 M296.5 181.2 L255.9 132.0 M197.3 61.0 L196.0 59.4" stroke="#fff" stroke-width="1.6" stroke-linecap="round" opacity=".9" fill="none"/>
+      <path d="M171.4 160.0 L188.6 160.0 L181.4 59.9 L178.6 59.9 Z" fill="#4f84ff" opacity=".55"/>
+      <g fill="#ffc915"><rect x="178.48" y="51.06" width="0.62" height="8.84" rx="0.21"/><rect x="179.69" y="51.06" width="0.62" height="8.84" rx="0.21"/><rect x="180.90" y="51.06" width="0.62" height="8.84" rx="0.21"/><rect x="178.57" y="50.75" width="2.86" height="0.50" rx="0.25"/><rect x="171.38" y="106.68" width="2.70" height="53.32" rx="0.90"/><rect x="178.65" y="106.68" width="2.70" height="53.32" rx="0.90"/><rect x="185.93" y="106.68" width="2.70" height="53.32" rx="0.90"/><rect x="171.38" y="105.55" width="17.25" height="1.50" rx="0.75"/></g>
+      <path d="M162.5 12.7 L164.5 15.9 L166.1 19.1 L167.6 22.2 L168.8 25.2 L170.0 27.9 L171.0 30.5 L171.8 32.9 L172.6 35.2 L173.4 37.3 L174.0 39.3 L174.6 41.2 L175.2 43.0 L175.7 44.7 L176.2 46.3 L176.6 47.9 L177.0 49.4 L177.4 50.8 L177.7 52.1 L178.0 53.5 L178.4 54.7 L178.6 55.9 L178.9 57.1 L179.2 58.2 L179.4 59.3 L179.6 60.3 L179.9 61.3 L180.1 62.3 L180.3 63.3 L180.5 64.2 L180.6 65.1 L180.6 63.1 L180.5 61.2 L180.5 59.4 L180.4 57.8 L180.4 56.4 L180.3 55.2 L180.3 54.2 L180.2 53.5 L180.2 52.9 L180.1 52.6" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+      <ellipse cx="180.6" cy="65.1" rx="5" ry="1.6" fill="none" stroke="#fff" stroke-width="1.3" opacity=".85"/>
+      <circle cx="180.1" cy="52.6" r="2.6" fill="#fff"/>
+    </svg>
+  </section>
   <div id="loginBox"></div>
-  <div class="big-links">
-    <a href="record.html"><b>Record nets</b><span class="muted">Phone or iPad on a tripod behind the bowler's stumps. Saves a clip for every ball.</span></a>
-    <a href="tag.html"><b>Tag a session</b><span class="muted">Confirm who bowled and batted after the clips are processed.</span></a>
-    <a href="clips.html"><b>My clips</b><span class="muted">Watch your balls back with speed and where they pitched.</span></a>
-    <a href="signup.html"><b>Sign up</b><span class="muted">For players, and parents signing up juniors. Takes a minute.</span></a>
+  <h2 class="section-title" id="moreTitle">For coaches</h2>
+  <ul class="navlist" id="more">
+    <li id="iRecord"><a href="record.html"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="13" height="12" rx="2.5"/><path d="M15.5 10.5l6-3.5v10l-6-3.5"/></svg></span><span class="txt"><b>Record nets</b><span class="d">Phone on a tripod behind the bowler’s stumps saves a clip of every ball.</span></span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a></li>
+    <li id="iTag"><a href="tag.html"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c.6-3.4 3-5.5 6-5.5s5.4 2.1 6 5.5"/><path d="M16 11l2 2 4-4"/></svg></span><span class="txt"><b>Tag a session</b><span class="d">Confirm who bowled and who batted once the clips are processed.</span></span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a></li>
+    <li id="iClips"><a href="clips.html"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M10 9l5 3-5 3z" fill="currentColor"/></svg></span><span class="txt"><b>My clips</b><span class="d">Your balls back, with speed and where they pitched.</span></span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a></li>
+    <li id="iHelp"><a href="help.html"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.3a2.6 2.6 0 0 1 5 .9c0 1.7-2.5 2.2-2.5 3.8"/><circle cx="12" cy="17" r=".6" fill="currentColor"/></svg></span><span class="txt"><b>Help and setup guide</b><span class="d">How it all works, for players, parents and coaches.</span></span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a></li>
+  </ul>
+  <div class="foot">
+    <p><a href="privacy.html">Nets privacy notice</a></p>
+    <p>Tip: add this page to your home screen so it opens like an app. On iPhone and iPad use Share, then Add to Home Screen; on Android use the browser menu.</p>
   </div>
-  <p class="muted" style="margin-top:20px"><a href="privacy.html">Nets privacy notice</a></p>
-  <p class="muted">Tip: add this page to your home screen (Share → Add to Home Screen on iPhone and iPad, or the browser menu on Android) so it opens like an app.</p>
 </main>
 <script type="module">
 import { me, loginForm, logout } from './js/auth.js';
-const who = document.getElementById('who');
+const $ = id => document.getElementById(id);
+const first = m => (m.name || '').split(' ')[0];
 function show(m) {
-  who.innerHTML = '';
-  const a = document.createElement('a'); a.href = '#';
-  if (m) {
-    const s = document.createElement('span');
-    s.textContent = `Logged in as ${m.name || m.email}${m.name ? ` (${m.email})` : ''}${m.role === 'coach' ? ' · coach' : ''} · `;
-    a.textContent = 'Log out';
-    a.onclick = e => { e.preventDefault(); logout(); };
-    who.append(s, a);
-  } else {
-    who.append('Not logged in · ');
-    a.textContent = 'Log in';
-    a.onclick = async e => {
-      e.preventDefault();
-      who.classList.add('hidden');
-      show(await loginForm(document.getElementById('loginBox'), { note: 'We’ll email you a code. No password needed. Parents: use the email you signed your child up with.' }));
-      who.classList.remove('hidden');
+  const acc = $('account'), actions = $('heroActions');
+  actions.innerHTML = '';
+  const btn = (href, text, cls) => { const a = document.createElement('a'); a.className = 'btn ' + cls; a.href = href; a.textContent = text; actions.appendChild(a); };
+  if (!m) {
+    // visitors: sign up or log in
+    acc.classList.add('hidden');
+    $('heroTitle').textContent = 'Watch your nets back';
+    $('heroText').textContent = 'Every ball you bowl or face at nets, with its speed and where it pitched.';
+    btn('signup.html', 'Sign up', 'yellow');
+    const lb = document.createElement('button'); lb.className = 'btn light'; lb.type = 'button'; lb.textContent = 'Log in';
+    lb.onclick = async () => {
+      lb.disabled = true;
+      const done = loginForm($('loginBox'), { note: 'We’ll email you a code, no password needed. Parents: use the email you signed your child up with.' });
+      $('loginBox').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      setTimeout(() => { const e = document.getElementById('lgEmail'); if (e) e.focus({ preventScroll: true }); }, 350);
+      show(await done);
     };
-    who.append(a);
+    actions.appendChild(lb);
+    $('moreTitle').textContent = 'For coaches';
+    $('iRecord').hidden = $('iTag').hidden = false; $('iClips').hidden = true;
+    return;
+  }
+  $('loginBox').innerHTML = '';
+  const coach = m.role === 'coach';
+  acc.classList.remove('hidden'); acc.innerHTML = '';
+  const who = document.createElement('span'); who.className = 'who';
+  who.append('Logged in as ');
+  const b = document.createElement('b'); b.textContent = m.name || m.email; who.appendChild(b);
+  if (coach) { const r = document.createElement('span'); r.className = 'role'; r.textContent = 'coach'; who.appendChild(r); }
+  acc.appendChild(who);
+  const add = document.createElement('a'); add.href = 'signup.html'; add.textContent = 'Add a child'; acc.appendChild(add);
+  const out = document.createElement('button'); out.className = 'ghost small-btn'; out.type = 'button'; out.textContent = 'Log out';
+  out.onclick = () => logout(); acc.appendChild(out);
+  if (coach) {
+    $('heroTitle').textContent = 'Ready for nets' + (first(m) ? ', ' + first(m) : '');
+    $('heroText').textContent = 'Stumps measured out and the phone on the tripod behind the bowler’s stumps, and you’re ready to record.';
+    btn('record.html', 'Record nets', 'yellow'); btn('tag.html', 'Tag a session', 'light');
+    $('moreTitle').textContent = 'More';
+    $('iRecord').hidden = $('iTag').hidden = true; $('iClips').hidden = false;
+  } else {
+    $('heroTitle').textContent = 'Your nets, ball by ball';
+    $('heroText').textContent = 'Watch back the balls you bowled and faced, with the speed and where each one pitched.';
+    btn('clips.html', 'Watch my clips', 'yellow');
+    $('moreTitle').textContent = 'More';
+    $('iRecord').hidden = $('iTag').hidden = $('iClips').hidden = true;
   }
 }
 show(await me());

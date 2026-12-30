@@ -41,16 +41,16 @@ export function loginForm(box, { title = 'Log in', note = '' } = {}) {
         <div class="step1">
           <label for="lgEmail">Email address</label>
           <input id="lgEmail" type="text" inputmode="email" autocomplete="email" autocapitalize="none">
-          <button class="yellow full send" style="margin-top:12px">Send me a code</button>
+          <button class="yellow full send" style="margin-top:14px">Send me a code</button>
         </div>
         <div class="step2 hidden">
           <label for="lgCode">6-digit code from the email</label>
           <input id="lgCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
-          <button class="yellow full go" style="margin-top:12px">Log in</button>
+          <button class="yellow full go" style="margin-top:14px">Log in</button>
           <button class="ghost full again" style="margin-top:8px">Send another code</button>
         </div>
         <div class="notice error hidden msg"></div>
-        <p class="muted" style="margin-top:12px">Not signed up yet? <a href="signup.html">Sign up</a> &middot; <a href="privacy.html">Privacy notice</a></p>
+        <p class="muted" style="margin:14px 0 0">Not signed up yet? <a href="signup.html">Sign up</a>. Stuck? <a href="help.html#problems">Help</a></p>
       </div>`;
     box.querySelector('h2').textContent = title;
     box.querySelector('.note').textContent = note || 'We’ll email you a code. No password needed.';
@@ -83,10 +83,13 @@ export function loginForm(box, { title = 'Log in', note = '' } = {}) {
 
 export function whoBar(m) {
   const d = document.createElement('div');
-  d.className = 'muted';
-  d.style.cssText = 'text-align:right;margin:-4px 0 10px';
-  d.innerHTML = '<span></span> &middot; <a href="#">Log out</a>';
-  d.querySelector('span').textContent = `Logged in as ${m.email}`;
-  d.querySelector('a').onclick = e => { e.preventDefault(); logout(); };
+  d.className = 'account';
+  const who = document.createElement('span'); who.className = 'who';
+  who.append('Logged in as ');
+  const b = document.createElement('b'); b.textContent = m.name || m.email; who.appendChild(b);
+  if (m.role === 'coach') { const r = document.createElement('span'); r.className = 'role'; r.textContent = 'coach'; who.appendChild(r); }
+  const out = document.createElement('button'); out.className = 'ghost small-btn'; out.type = 'button'; out.textContent = 'Log out';
+  out.onclick = () => logout();
+  d.append(who, out);
   return d;
 }

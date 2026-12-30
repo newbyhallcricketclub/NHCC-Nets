@@ -1,4 +1,4 @@
-import { call, api } from './auth.js';
+import { call, api, me } from './auth.js';
 
 const $ = id => document.getElementById(id);
 function addKid(v = '') {
@@ -42,3 +42,18 @@ $('verify').onclick = async () => {
       : 'You’re signed in.';
   } catch (e) { show('msg2', e.message); }
 };
+
+// already logged in: this page is for adding a child to the account
+me().then(m => {
+  if (!m) return;
+  $('formTitle').textContent = 'Add a child';
+  $('formNote').textContent = `You’re logged in as ${m.email}. Add your child’s name below and we’ll email you a code to confirm.`;
+  $('email').value = m.email; $('email').readOnly = true;
+  if (m.name) $('name').value = m.name;
+  const playing = (m.players || []).some(p => !p.junior);
+  $('self').checked = false;
+  if (playing) $('self').closest('label').classList.add('hidden');
+  $('go').textContent = 'Add';
+  document.title = 'Add a child, NHCC Nets';
+  if (!document.querySelector('.kid')) addKid();
+}).catch(() => {});
