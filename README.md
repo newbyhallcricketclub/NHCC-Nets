@@ -41,13 +41,20 @@ sessions can be deleted from the tagging page. A Cloudflare budget alert also em
 
 ## At nets
 
-1. Tripod about 4 m behind the bowler's stumps, about 1.3–1.5 m up, phone upright,
-   pointing straight down the pitch with both sets of stumps in view.
+1. Measure the stumps out to the pitch length with a tape. Tripod about 4 m behind the
+   bowler's stumps, as high as it goes, a little to one side so the bowler doesn't block
+   the far end, phone upright and pointing down the pitch.
 2. Open the app, **Record nets**, enter the net name and pitch length, **Start camera**.
-3. With the net empty, tap the bottom and top of the near stumps, then the far stumps.
-   A magnifier helps you place each mark.
+   Line the stumps up roughly in the two boxes on screen.
+3. With the net empty, tap the bottom and top of the near middle stump, then the bottom of
+   the far middle stump (a magnifier helps). Measure from the near middle stump to the spot
+   under the phone and enter it. A blue strip and outlines of both sets of stumps are drawn
+   from those: check they sit on the real ones. (The measured distance is what makes the
+   speeds reliable: a small slip on the tiny far stumps no longer matters.)
 4. **Start recording**. A clip is saved each time a bowler runs in. **Record now** catches
-   anything it misses; **Delete last** removes a false start.
+   anything it misses; **Delete last** removes a false start. The blue strip stays on
+   faintly: if it no longer lines up, the tripod has moved, so tap **Recalibrate** and tap
+   the stumps again. Clips from then on use the new setup.
 5. **End** when you're done. Clips stay on the phone until a coach taps **Upload**
    (best on WiFi). Processing starts as soon as the upload finishes, and the session
    appears on the tagging page about 10 minutes later. If it didn't start, the tagging
@@ -81,7 +88,8 @@ python tests/test_flight.py                          # synthetic checks, no foot
 ```
 
 A session folder is what the recorder produces: `session.json` (net, pitch length, stump
-taps, clip list), `clips/` and `empty.jpg`. Results go to `out/` (`results.json`, viewing
+taps and tripod distance, clip list, with per-clip setups after a Recalibrate), `clips/` and
+`empty.jpg` (plus `empty-2.jpg`… after a Recalibrate). Results go to `out/` (`results.json`, viewing
 copies with the ball's path drawn on, thumbnails).
 
 ## Tests

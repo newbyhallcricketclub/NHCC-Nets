@@ -2,14 +2,16 @@ import { store } from './store.js';
 import { BowlerTrigger } from './trigger.js';
 import { CLIP_SECONDS, PITCH_OPTIONS } from './config.js';
 import { api, me, loginForm } from './auth.js';
+import { cameraFromTaps, drawPitch } from './camera.js';
 
 const $ = id => document.getElementById(id);
 const POINTS = [
-  ['near_base', 'Tap the BOTTOM of the near stumps'],
-  ['near_top', 'Tap the TOP of the near stumps'],
-  ['far_base', 'Tap the BOTTOM of the far stumps'],
-  ['far_top', 'Tap the TOP of the far stumps'],
+  ['near_base', 'Tap the BOTTOM of the near middle stump'],
+  ['near_top', 'Tap the TOP of the near middle stump'],
+  ['far_base', 'Tap the BOTTOM of the far middle stump'],
 ];
+// rough framing guide, as fractions of the picture (upright phone)
+const GUIDE = { near: [0.30, 0.58, 0.70, 0.88], far: [0.38, 0.36, 0.62, 0.56] };
 const MIME_PREFS = ['video/mp4;codecs=avc1.640028', 'video/mp4;codecs=avc1', 'video/mp4',
   'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
 
@@ -17,6 +19,10 @@ let stream = null, session = null, taps = {}, mode = 'idle', trigger = null;
 let rec = null, recChunks = [], recStart = 0, recTimer = null, recAbort = false;
 let clipCount = 0, lastClipId = null, wakeLock = null, loopOn = false;
 let clipSeconds = CLIP_SECONDS;
+let calCam = null;          // camera model from the current taps, for drawing the check
+let liveCam = null;         // the one in use while recording (drawn faintly)
+let currentCalib = 0;       // 0 = the first calibration, 1.. = after each Recalibrate
+let recalibrating = false, loopId = 0;
 const small = document.createElement('canvas');
 const sctx = small.getContext('2d', { willReadFrequently: true });
 
@@ -82,9 +88,10 @@ async function startCamera() {
   await new Promise(r => (v.videoWidth ? r() : v.addEventListener('loadedmetadata', r, { once: true })));
   const st = stream.getVideoTracks()[0].getSettings();
   session.frame = { width: v.videoWidth, height: v.videoHeight, fps: st.frameRate || null };
-  if (v.videoWidth > v.videoHeight) setMsg('Tip: hold the phone upright for the best view of the pitch. ' + POINTS[0][1]);
   await keepAwake();
-  beginCalibration();
+  currentCalib = 0; liveCam = null;
+  beginCalibration(false);
+  if (v.videoWidth > v.videoHeight) setMsg('Tip: hold the phone upright for the best view of the pitch. ' + calPrompt());
 }
 
 async function keepAwake() {
@@ -102,12 +109,34 @@ function videoRect() {
   return { x: r.left + (r.width - w) / 2, y: r.top + (r.height - h) / 2, w, h, s };
 }
 
-function beginCalibration() {
+function beginCalibration(recal) {
   mode = 'calibrate';
-  taps = {};
+  recalibrating = recal;
+  taps = {}; calCam = null;
   $('calbtns').classList.remove('hidden');
   $('recbtns').classList.add('hidden');
-  setMsg('Make sure the net is empty. ' + POINTS[0][1]);
+  $('calcancel').classList.toggle('hidden', !recal);
+  $('undo').classList.toggle('hidden', false);
+  $('caldone').textContent = recal ? 'Carry on' : 'Start recording';
+  const d = $('dist');
+  if (!d.value) d.value = localStorage.getItem('nets-distance') || '';
+  updateCal();
+}
+
+function calPrompt() {
+  const nxt = nextPoint();
+  if (nxt) return (Object.keys(taps).length ? '' : 'Clear the net. Line the stumps up roughly in the boxes, then: ') + nxt[1];
+  if (!(Number($('dist').value) >= 0.5)) return 'Now measure from the near middle stump to the spot under the phone, and enter it below.';
+  if (!calCam) return "Those taps and that distance don't fit together. Check the distance, or Undo and tap again.";
+  return 'Check the blue strip runs stump to stump and the drawn stumps sit on the real ones (if not, check the distance or tap again).';
+}
+
+function updateCal() {
+  const v = $('video'), dist = Number($('dist').value);
+  calCam = nextPoint() ? null : cameraFromTaps(taps, v.videoWidth, v.videoHeight, session.pitch_yards, dist);
+  $('dist').classList.toggle('need', !nextPoint() && !(dist >= 0.5));
+  $('caldone').disabled = !calCam;
+  setMsg(calPrompt());
   drawOverlay();
 }
 
@@ -120,23 +149,32 @@ function drawOverlay() {
   const g = c.getContext('2d');
   g.scale(dpr, dpr);
   g.clearRect(0, 0, r.width, r.height);
-  if (mode !== 'calibrate') return;
+  const v = $('video');
+  if (!v.videoWidth) return;
   const vr = videoRect();
+  const toScreen = (u, y) => [vr.x - r.left + u / v.videoWidth * vr.w, vr.y - r.top + y / v.videoHeight * vr.h];
+  if (mode === 'record') { if (liveCam) drawPitch(g, liveCam, toScreen, 0.35); return; }
+  if (mode !== 'calibrate') return;
+  if (calCam) drawPitch(g, calCam, toScreen, 1);
+  else {
+    // framing guide until the check can be drawn
+    g.save(); g.setLineDash([8, 6]); g.lineWidth = 2; g.strokeStyle = '#ffffffaa'; g.fillStyle = '#ffffffcc';
+    g.font = '600 13px system-ui, sans-serif'; g.textAlign = 'center';
+    for (const [k, label] of [['near', 'near stumps'], ['far', 'far stumps']]) {
+      const [x0, y0, x1, y1] = GUIDE[k];
+      const a = toScreen(x0 * v.videoWidth, y0 * v.videoHeight), b = toScreen(x1 * v.videoWidth, y1 * v.videoHeight);
+      g.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]);
+      g.fillText(label, (a[0] + b[0]) / 2, b[1] + 16);
+    }
+    g.restore();
+  }
+  if (calCam) return;      // the drawn stumps replace the tap marks
   g.lineWidth = 3;
   for (const [k] of POINTS) {
     if (!taps[k]) continue;
-    const x = vr.x - r.left + taps[k][0] * vr.w, y = vr.y - r.top + taps[k][1] * vr.h;
+    const [x, y] = toScreen(taps[k][0] * v.videoWidth, taps[k][1] * v.videoHeight);
     g.strokeStyle = '#ffcc00';
     g.beginPath(); g.moveTo(x - 12, y); g.lineTo(x + 12, y); g.moveTo(x, y - 12); g.lineTo(x, y + 12); g.stroke();
-  }
-  for (const [a, b] of [['near_base', 'near_top'], ['far_base', 'far_top']]) {
-    if (taps[a] && taps[b]) {
-      g.strokeStyle = '#ffcc00aa';
-      g.beginPath();
-      g.moveTo(vr.x - r.left + taps[a][0] * vr.w, vr.y - r.top + taps[a][1] * vr.h);
-      g.lineTo(vr.x - r.left + taps[b][0] * vr.w, vr.y - r.top + taps[b][1] * vr.h);
-      g.stroke();
-    }
   }
 }
 window.addEventListener('resize', drawOverlay);
@@ -161,10 +199,7 @@ function placeTap(cx, cy) {
   const x = (cx - vr.x) / vr.w, y = (cy - vr.y) / vr.h;
   if (x < 0 || x > 1 || y < 0 || y > 1) return;
   taps[nxt[0]] = [Number(x.toFixed(4)), Number(y.toFixed(4))];
-  const after = nextPoint();
-  setMsg(after ? after[1] : 'All four set. Check the marks sit on the stumps, then start recording.');
-  $('caldone').disabled = !!after;
-  drawOverlay();
+  updateCal();
 }
 ov.addEventListener('pointerdown', e => { if (mode === 'calibrate' && nextPoint()) { ov.setPointerCapture(e.pointerId); showLoupe(e.clientX, e.clientY); } });
 ov.addEventListener('pointermove', e => { if (mode === 'calibrate' && loupe.style.display === 'block') showLoupe(e.clientX, e.clientY); });
@@ -176,19 +211,38 @@ ov.addEventListener('pointerup', e => {
 $('undo').onclick = () => {
   const done = POINTS.filter(([k]) => taps[k]);
   if (done.length) delete taps[done[done.length - 1][0]];
-  setMsg(nextPoint()[1]);
-  $('caldone').disabled = true;
-  drawOverlay();
+  updateCal();
 };
+$('dist').addEventListener('input', () => {
+  const d = Number($('dist').value);
+  if (d >= 0.5 && d <= 30) localStorage.setItem('nets-distance', String(d));
+  updateCal();
+});
 $('caldone').onclick = async () => {
-  session.calibration = { ...taps };
+  if (!calCam) return;
+  const calibration = { ...taps, camera_distance_m: Number($('dist').value) };
   // a still of the empty net helps pick out the batter later
   const v = $('video'), c = document.createElement('canvas');
   c.width = v.videoWidth; c.height = v.videoHeight;
   c.getContext('2d').drawImage(v, 0, 0);
-  session.empty = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+  const still = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+  if (recalibrating) {
+    session.recal = [...(session.recal || []), { calibration, empty: still, from_clip: clipCount + 1 }];
+    currentCalib = session.recal.length;
+  } else {
+    session.calibration = calibration;
+    session.empty = still;
+    currentCalib = 0;
+  }
+  liveCam = calCam;
   await store.putSession(session);
   startRecording();
+};
+$('calcancel').onclick = () => { taps = {}; calCam = null; startRecording(); };
+$('recal').onclick = () => {
+  if (rec) { setMsg('Recording a ball: tap Recalibrate again once it has finished.'); return; }
+  loopOn = false;
+  beginCalibration(true);
 };
 
 // ---------- recording ----------
@@ -212,7 +266,8 @@ function startRecording() {
 
   setStatus();
   loopOn = true;
-  frameLoop();
+  const id = ++loopId;      // a fresh loop each time; any earlier one stops itself
+  frameLoop(id);
 }
 
 function setStatus() {
@@ -223,16 +278,14 @@ function setStatus() {
 }
 
 let lastFed = 0;
-function frameLoop() {
-  if (!loopOn) return;
+function frameLoop(id) {
+  if (!loopOn || id !== loopId) return;
   const v = $('video');
+  const again = (ms) => { if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(() => frameLoop(id)); else setTimeout(() => frameLoop(id), ms); };
   // look about 30 times a second whatever the camera's frame rate, so the trigger behaves
   // the same on 30 and 60 frames-a-second phones
   const tNow = performance.now();
-  if (tNow - lastFed < 30) {
-    if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(frameLoop); else setTimeout(frameLoop, 10);
-    return;
-  }
+  if (tNow - lastFed < 30) { again(10); return; }
   lastFed = tNow;
   const portrait = v.videoHeight >= v.videoWidth;
   const w = portrait ? 72 : 128, h = portrait ? 128 : 72;
@@ -245,8 +298,7 @@ function frameLoop() {
     trigger.feed(gray, w, h, performance.now() / 1000);
     $("meter").style.width = `${Math.min(100, trigger.last.b * 800)}%`;
   }
-  if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(frameLoop);
-  else setTimeout(frameLoop, 40);
+  again(40);
 }
 
 function beginClip() {
@@ -287,7 +339,7 @@ async function saveClip() {
   await store.putClip({
     id: `${session.id}/${id}`, clipId: id, sessionId: session.id, blob, size: blob.size, mime: type,
     ext: type.includes('mp4') ? 'mp4' : 'webm', recordedAt: new Date(recStart).toISOString(),
-    seconds: (Date.now() - recStart) / 1000, uploaded: false,
+    seconds: (Date.now() - recStart) / 1000, uploaded: false, calib: currentCalib,
   });
   session.clipCount = clipCount;
   await store.putSession(session);
@@ -345,11 +397,25 @@ $('exDelete').onclick = async () => {
   $('exBack').onclick();
 };
 
+// stills: empty.jpg for the first calibration, empty-2.jpg, empty-3.jpg… after each Recalibrate
+const stillName = k => (k ? `empty-${k + 1}.jpg` : 'empty.jpg');
 function sessionFile(s) {
-  const { empty, ...meta } = s;
-  meta.clips = exClips.map(c => ({ id: c.clipId, file: `clips/${c.clipId}.${c.ext}`, recorded_at: c.recordedAt }));
+  const { empty, recal, ...meta } = s;
+  meta.clips = exClips.map(c => {
+    const out = { id: c.clipId, file: `clips/${c.clipId}.${c.ext}`, recorded_at: c.recordedAt };
+    const r = c.calib && recal && recal[c.calib - 1];
+    if (r) { out.calibration = r.calibration; out.empty = r.empty ? stillName(c.calib) : null; }
+    return out;
+  });
   meta.empty = empty ? 'empty.jpg' : null;
+  meta.recalibrated = (recal || []).length;
   return meta;
+}
+function stills(s) {
+  const out = [];
+  if (s.empty) out.push([stillName(0), s.empty]);
+  (s.recal || []).forEach((r, i) => { if (r.empty) out.push([stillName(i + 1), r.empty]); });
+  return out;
 }
 
 async function shareFiles(files) {
@@ -365,7 +431,7 @@ async function shareFiles(files) {
 }
 $('shareMeta').onclick = async () => {
   const files = [new File([JSON.stringify(sessionFile(exSession), null, 1)], `session-${exSession.id}.json`, { type: 'application/json' })];
-  if (exSession.empty) files.push(new File([exSession.empty], `empty-${exSession.id}.jpg`, { type: 'image/jpeg' }));
+  for (const [name, blob] of stills(exSession)) files.push(new File([blob], `${exSession.id}-${name}`, { type: 'image/jpeg' }));
   try { await shareFiles(files); } catch (e) { if (e.name !== 'AbortError') alert(e.message); }
 };
 $('shareNext').onclick = async () => {
@@ -393,7 +459,10 @@ $('upload').onclick = async () => {
   try {
     let r = await fetch(base, { method: 'PUT', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify(sessionFile(exSession)) });
     if (!r.ok) throw new Error(`session: ${r.status}`);
-    if (exSession.empty) await fetch(`${base}/empty.jpg`, { method: 'PUT', headers: { ...H, 'Content-Type': 'image/jpeg' }, body: exSession.empty });
+    for (const [name, blob] of stills(exSession)) {
+      r = await fetch(`${base}/${name}`, { method: 'PUT', headers: { ...H, 'Content-Type': 'image/jpeg' }, body: blob });
+      if (!r.ok) throw new Error(`${name}: ${r.status}`);
+    }
     let n = 0;
     for (const c of exClips) {
       if (c.uploaded) { n++; continue; }

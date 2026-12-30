@@ -1,8 +1,8 @@
 // Keeps the app's own pages available offline (handy in a sports hall with poor signal).
 // Clips and results are never cached here.
-const CACHE = 'nhcc-nets-v5';
+const CACHE = 'nhcc-nets-v6';
 const SHELL = ['./', 'index.html', 'record.html', 'tag.html', 'clips.html', 'css/app.css',
-  'js/recorder.js', 'js/trigger.js', 'js/store.js', 'js/config.js', 'js/data.js', 'js/tag.js', 'js/clips.js',
+  'js/recorder.js', 'js/trigger.js', 'js/camera.js', 'js/store.js', 'js/config.js', 'js/data.js', 'js/tag.js', 'js/clips.js',
   'js/auth.js', 'js/signup.js', 'signup.html', 'privacy.html',
   'manifest.webmanifest', 'icons/icon-192.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));

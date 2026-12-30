@@ -75,6 +75,15 @@ assert.equal(r.status, 401);
 const sid = '202702211830-net1';
 r = await call('PUT', `/api/sessions/${sid}`, { token: coach.token, body: { net: 'Net 1', date: '2027-02-21', clips: [] } });
 assert.equal(r.status, 200);
+// stills of the empty net: the first, and one after a Recalibrate; nothing else by that route
+for (const name of ['empty.jpg', 'empty-2.jpg']) {
+  r = await call('PUT', `/api/sessions/${sid}/${name}`, { token: coach.token, body: new Uint8Array([9]), raw: true, headers: { 'Content-Type': 'image/jpeg' } });
+  assert.equal(r.status, 200, name);
+}
+r = await call('PUT', `/api/sessions/${sid}/empty-x.jpg`, { token: coach.token, body: new Uint8Array([9]), raw: true, headers: { 'Content-Type': 'image/jpeg' } });
+assert.notEqual(r.status, 200, 'odd still names refused');
+r = await call('PUT', `/api/sessions/${sid}/empty-2.jpg`, { token: parent.token, body: new Uint8Array([9]), raw: true, headers: { 'Content-Type': 'image/jpeg' } });
+assert.equal(r.status, 403, 'players cannot upload stills');
 r = await call('PUT', `/api/sessions/${sid}/clips/c001.mp4`, { token: coach.token, body: new Uint8Array([1, 2, 3]), raw: true, headers: { 'Content-Type': 'video/mp4' } });
 assert.equal(r.status, 200);
 r = await call('POST', `/api/sessions/${sid}/process`, { token: coach.token });

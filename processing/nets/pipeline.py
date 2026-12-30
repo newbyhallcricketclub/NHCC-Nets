@@ -1,7 +1,8 @@
 """Processing a session: every clip, then grouping and name suggestions.
 
 Session folder layout (what the recorder produces):
-  session.json   {id, date, net, pitch_yards, calibration{...}, empty?, clips:[{id, file, recorded_at}]}
+  session.json   {id, date, net, pitch_yards, calibration{taps, camera_distance_m}, empty?,
+                  clips:[{id, file, recorded_at, calibration?, empty?}]}   (per-clip after a Recalibrate)
   clips/...      one short video per delivery
   empty.jpg      optional still of the empty net taken at setup
 
@@ -147,8 +148,11 @@ def process_session(session_dir, library=None, workers=None, max_frames=None, lo
     out.mkdir(exist_ok=True)
     empty = str(sd / sess["empty"]) if sess.get("empty") and (sd / sess["empty"]).exists() else None
     clips = sorted(sess["clips"], key=lambda c: c.get("recorded_at", ""))
+    def still(c):   # clips after a Recalibrate have their own still of the empty net
+        e = c.get("empty")
+        return str(sd / e) if e and (sd / e).exists() else (None if c.get("calibration") else empty)
     jobs = [{"path": str(sd / c["file"]), "out": str(out), "id": c["id"], "taps": c.get("calibration") or sess["calibration"],
-             "pitch_yards": sess.get("pitch_yards", 22.0), "empty": empty, "max_frames": max_frames} for c in clips]
+             "pitch_yards": sess.get("pitch_yards", 22.0), "empty": still(c), "max_frames": max_frames} for c in clips]
     workers = workers or max(1, os.cpu_count() or 1)
     t0 = time.time()
     results, sigs = [], []

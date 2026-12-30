@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -112,6 +113,13 @@ def process_one(api, sid, lib):
             sess["empty"] = "empty.jpg"
         else:
             sess["empty"] = None
+        # stills taken after a Recalibrate partway through the session
+        for name in sorted({c.get("empty") for c in sess.get("clips", []) if c.get("empty")} - {"empty.jpg"}):
+            if not re.fullmatch(r"empty-\d{1,3}\.jpg", name):
+                continue
+            b = api.get_file(pre + name)
+            if b:
+                (sd / name).write_bytes(b)
         # only clips that actually arrived
         sess["clips"] = [c for c in sess.get("clips", []) if c["file"] in have]
         (sd / "session.json").write_text(json.dumps(sess))
