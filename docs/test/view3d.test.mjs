@@ -14,6 +14,12 @@ for (const yaw of [0, 1, -2, Math.PI]) for (const pitch of [0.1, 0.8, 1.5]) {
 // from behind the bowler, the batter's stumps are further away (higher up the screen) than the bowler's
 const behind = makeCamera({ yaw: 0, pitch: 0.2, dist: 15, target: [0, 0.5, 10] }, 400, 600);
 assert.ok(behind.toScreen(behind.toCam([0, 0, L]))[1] < behind.toScreen(behind.toCam([0, 0, 0]))[1]);
+// not a mirror image: + across the pitch is to the right as the bowler sees it, as in the camera picture
+assert.ok(behind.toScreen(behind.toCam([1, 0, 10]))[0] > 200, 'right is right from behind the bowler');
+const fromBatter = makeCamera({ yaw: Math.PI, pitch: 0.2, dist: 15, target: [0, 0.5, 10] }, 400, 600);
+assert.ok(fromBatter.toScreen(fromBatter.toCam([1, 0, 10]))[0] < 200, 'and on the left from the batter’s end');
+const looking = makeCamera({ yaw: 0, pitch: 0.6, dist: 15, target: [0, 0.5, 10] }, 400, 600);
+assert.ok(looking.toScreen(looking.toCam([0, 2, 10]))[1] < 300, 'up is up when looking down on it');
 
 // a stored path is used as it is
 const stored = { path3d: { dt: 0.01, pts: [[0, 2, 1.3], [0, 1.5, 6], [0, 0, 14], [0, 0.4, 20]], from: 1, bounce: 2, seen: 3 }, bounce: { x: 0, d: 14, from_batter_stumps: 6.12 }, speed_mph: 60 };

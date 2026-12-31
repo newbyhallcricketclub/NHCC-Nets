@@ -65,11 +65,13 @@ async function route(req, env, url) {
   const me = await auth(req, env);
   if (p === '/api/me' && m === 'GET') return json(await meView(env, me));
   if (p === '/api/my-clips' && m === 'GET') return myClips(env, me, url);
+  const bm = p.match(/^\/api\/players\/(p-[A-Za-z0-9]{1,16})\/bats$/);
+  if (bm && m === 'PUT') return setBats(req, env, me, bm[1]);
 
   requireCoach(me);
   if (p === '/api/players' && m === 'GET') {
     const pl = await getJSON(env, 'players.json', { players: [] });
-    return json({ players: pl.players.map(({ id, name, junior }) => ({ id, name, junior })) });
+    return json({ players: pl.players.map(({ id, name, junior, bats }) => ({ id, name, junior, bats: bats || null })) });
   }
   if (p === '/api/sessions' && m === 'GET') return listSessions(env);
   if (p === '/api/storage' && m === 'GET') return json(await storageUse(env));
@@ -214,7 +216,21 @@ async function meView(env, me) {
   const pl = await getJSON(env, 'players.json', { players: [] });
   const ids = new Set(me.players || []);
   return { email: me.email, name: me.name, role: me.role,
-    players: pl.players.filter(x => ids.has(x.id)).map(({ id, name, junior }) => ({ id, name, junior })) };
+    players: pl.players.filter(x => ids.has(x.id)).map(({ id, name, junior, bats }) => ({ id, name, junior, bats: bats || null })) };
+}
+
+// Which way a player bats, so lines can be called off side or leg side. The player, their
+// parent, or a coach can set it.
+async function setBats(req, env, me, pid) {
+  const b = await req.json();
+  if (!['right', 'left', null].includes(b.bats)) throw httpError(400, 'bats must be right, left or null');
+  if (!(me.players || []).includes(pid) && me.role !== 'coach') throw httpError(403, 'Not your player');
+  const pl = await getJSON(env, 'players.json', { players: [] });
+  const row = pl.players.find(x => x.id === pid);
+  if (!row) throw httpError(404, 'No such player');
+  if (b.bats) row.bats = b.bats; else delete row.bats;
+  await putJSON(env, 'players.json', pl);
+  return json({ ok: true, id: pid, bats: row.bats || null });
 }
 
 // ---------------- sessions and tags ----------------
@@ -281,10 +297,14 @@ async function saveTags(req, env, sid, me) {
       if (!visible) continue;
       for (const role of ['bowler', 'batter']) {
         if (t[role] !== pid) continue;
+        const other = t[role === 'bowler' ? 'batter' : 'bowler'];
         idx.clips.push({ session: sid, clip: c.id, role, net: sess.net || '', date: sess.date || '',
           recorded_at: c.recorded_at, view: c.view, poster: c.poster,
+          closeup: c.closeup || null, closeup_poster: c.closeup_poster || null, stance: c.stance || null, fps: c.fps || null,
+          other: other && other !== pid ? other : null,
           ball: c.ball && c.ball.ok ? { speed_mph: c.ball.speed_mph, speed_kmh: c.ball.speed_kmh, bounce: c.ball.bounce,
-            full_toss: c.ball.full_toss, release: c.ball.release, path3d: c.ball.path3d || null } : null, pitch_m: results.pitch_m });
+            full_toss: c.ball.full_toss, release: c.ball.release, path3d: c.ball.path3d || null,
+            at_stumps: c.ball.at_stumps || null } : null, pitch_m: results.pitch_m });
       }
     }
     await putJSON(env, key, idx);
@@ -295,18 +315,22 @@ async function saveTags(req, env, sid, me) {
 async function myClips(env, me, url) {
   const pl = await getJSON(env, 'players.json', { players: [] });
   const mine = pl.players.filter(x => (me.players || []).includes(x.id));
+  const byId = new Map(pl.players.map(x => [x.id, x]));
   const out = [];
   for (const p of mine) {
     const idx = await getJSON(env, `index/players/${p.id}.json`, { clips: [] });
     for (const e of idx.clips) {
       const pre = `sessions/${e.session}/out/`;
-      out.push({ ...e, player: p.id, player_name: p.name,
-        view_url: `${url.origin}/files/${pre}${e.view}?${await signQuery(env, pre + e.view)}`,
-        poster_url: `${url.origin}/files/${pre}${e.poster}?${await signQuery(env, pre + e.poster)}` });
+      const link = async f => f ? `${url.origin}/files/${pre}${f}?${await signQuery(env, pre + f)}` : null;
+      out.push({ ...e, player: p.id, player_name: p.name, bats: p.bats || null,
+        other_name: e.other && byId.has(e.other) ? byId.get(e.other).name : null,
+        other_bats: e.other && byId.has(e.other) ? (byId.get(e.other).bats || null) : null,
+        view_url: await link(e.view), poster_url: await link(e.poster),
+        closeup_url: await link(e.closeup), closeup_poster_url: await link(e.closeup_poster) });
     }
   }
   out.sort((a, b) => (b.recorded_at || '').localeCompare(a.recorded_at || ''));
-  return json({ players: mine.map(({ id, name, junior }) => ({ id, name, junior })), clips: out });
+  return json({ players: mine.map(({ id, name, junior, bats }) => ({ id, name, junior, bats: bats || null })), clips: out });
 }
 
 // ---------------- storage use, alerts and clearing out ----------------
@@ -375,7 +399,8 @@ async function clearUntagged(env, { maxSessions = 3, nowMs = Date.now() } = {}) 
       const t = (tags.clips || {})[c.id] || {};
       if (t.bowler || t.batter || c.deleted) continue;
       for (const k of [c.file, c.view && 'out/' + c.view, c.poster && 'out/' + c.poster,
-        c.thumb_bowler && 'out/' + c.thumb_bowler, c.thumb_batter && 'out/' + c.thumb_batter]) if (k) keys.push(base + k);
+        c.thumb_bowler && 'out/' + c.thumb_bowler, c.thumb_batter && 'out/' + c.thumb_batter,
+        c.closeup && 'out/' + c.closeup, c.closeup_poster && 'out/' + c.closeup_poster]) if (k) keys.push(base + k);
       c.deleted = true;
       n++;
     }

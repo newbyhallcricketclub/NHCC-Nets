@@ -51,8 +51,9 @@ export function lengthLabel(m) {
   return 'short';
 }
 
-// Pitch map seen from the bowler's end: batter's stumps at the top.
-export function pitchMap(ball, pitchM = 20.12) {
+// Pitch map seen from the bowler's end: batter's stumps at the top. With the batter's hand
+// known, the sides are marked off and leg (off is the bowler's left for a right-hander).
+export function pitchMap(ball, pitchM = 20.12, hand = null) {
   const W = 90, H = 160, pad = 8;
   const halfW = 1.6;
   const sx = x => W / 2 + (x / halfW) * (W / 2 - pad);
@@ -71,6 +72,12 @@ export function pitchMap(ball, pitchM = 20.12) {
   }
   for (const d of [pitchM - 1.22, 1.22]) el('line', { x1: sx(-1.32), x2: sx(1.32), y1: sy(d), y2: sy(d), stroke: '#fff', 'stroke-width': 1.5 });
   for (const d of [pitchM, 0]) el('rect', { x: sx(-0.115), y: sy(d) - 2, width: sx(0.115) - sx(-0.115), height: 4, fill: '#0d244d' });
+  if (hand) {
+    const offLeft = hand !== 'left';
+    for (const [x, text, anchor] of [[sx(-1.22), offLeft ? 'off' : 'leg', 'start'], [sx(1.22), offLeft ? 'leg' : 'off', 'end']]) {
+      el('text', { x, y: H - pad - 4, 'font-size': 10, 'font-weight': 500, fill: '#0c2147', 'text-anchor': anchor, 'font-family': 'Fira Sans, system-ui, sans-serif' }).textContent = text;
+    }
+  }
   if (ball && ball.bounce) {
     el('circle', { cx: sx(Math.max(-halfW, Math.min(halfW, ball.bounce.x))), cy: sy(Math.max(0, Math.min(pitchM, ball.bounce.d))), r: 5, fill: '#e02424', stroke: '#fff', 'stroke-width': 1.5 });
   }

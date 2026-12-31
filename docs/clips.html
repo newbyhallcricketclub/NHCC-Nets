@@ -19,7 +19,21 @@
     <div class="seg" role="group" aria-label="Show">
       <button id="fBowl" type="button">Bowling</button><button id="fBat" type="button">Batting</button>
     </div>
+    <div id="handRow" class="hidden">
+      <label>Bats</label>
+      <div class="seg tight" role="group" aria-label="Bats">
+        <button id="hR" type="button">Right-handed</button><button id="hL" type="button">Left-handed</button>
+      </div>
+      <p id="handNote" class="muted hand-note hidden"></p>
+    </div>
     <div id="totals" class="totals"></div>
+    <div id="filters" class="filters hidden">
+      <div class="filters-head"><label>Watch by type</label><button id="fClear" type="button" class="linkish hidden">Show all</button></div>
+      <div id="fLen" class="chips" role="group" aria-label="Length"></div>
+      <div id="fLine" class="chips" role="group" aria-label="Line"></div>
+      <div id="fOtherRow" class="other-row hidden"><label for="fOther" id="fOtherLabel">Bowled by</label><select id="fOther"></select></div>
+    </div>
+    <button id="playAll" type="button" class="yellow full play-all hidden">Play all</button>
   </div>
   <div id="list"></div>
 </main>

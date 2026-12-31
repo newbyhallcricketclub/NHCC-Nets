@@ -73,6 +73,11 @@ For each clip (`processing/nets/`):
   through a camera model built from the stump taps. Speed comes from the real distance
   the ball covers after release, wherever the bowler lets go; the bounce point gives the
   length and line for the pitch map.
+- **At the stumps**: the fitted flight is carried on to the batter's stumps, giving the
+  line there and whether it would have hit them (a prediction once the batter has played it).
+- **Batter close-up**: a second, smaller video cropped steadily around the batter, centred
+  on where the picture differs from the empty net. Where the batter stands beside the
+  stumps also gives a first guess at whether they bat right- or left-handed.
 - **Players**: colour signatures of kit and build (head and hair, shirt, trousers), not
   faces. Lookalike bowlers are grouped; batters are split into stints. Names are suggested
   from earlier weeks and the coach confirms; confirmed tags teach the next session.
@@ -85,7 +90,7 @@ pip install -r processing/requirements.txt          # plus ffmpeg
 cd processing
 python -m nets process <session folder> [--library players.json]
 python -m nets learn <session folder> --library players.json --tags tags.json
-python tests/test_flight.py                          # synthetic checks, no footage needed
+python -m pytest tests                              # synthetic checks, no footage needed
 ```
 
 A session folder is what the recorder produces: `session.json` (net, pitch length, stump
