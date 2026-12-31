@@ -2,6 +2,7 @@
 // full paths were kept still get a sensible flight.
 import assert from 'node:assert/strict';
 import { flightPoints, makeCamera } from '../js/view3d.js';
+import { zoneFor } from '../js/lengths.js';
 
 const L = 20.12;
 // the point the camera looks at lands in the middle of the screen, from any angle
@@ -29,4 +30,6 @@ assert.ok(Math.abs(b[1]) < 1e-9 && Math.abs(b[2] - 14.1) < 1e-9, 'bounces where 
 assert.ok(P.every(q => q[1] >= 0), 'never below the pitch');
 assert.ok(P[P.length - 1][2] > L - 1, 'carries on to the batter');
 assert.ok(Math.max(...P.slice(f2.bounce).map(q => q[1])) > 0.1, 'comes up off the pitch');
+// length patches: same thresholds as the clip's length label
+assert.deepEqual([0.5, 1.5, 4.9, 5, 7.9, 8, 12.9, 13].map(m => (zoneFor(m) || {}).name), ['Yorker', 'Full', 'Full', 'Good', 'Good', 'Short', 'Short', undefined]);
 console.log('all 3D view checks passed');

@@ -2,6 +2,7 @@
 // For testing without storage, pages can also be pointed at local files:
 //   tag.html?src=<folder with results.json>&lib=<players.json>
 import { call, api } from './auth.js';
+import { LENGTH_ZONES, zoneFor } from './lengths.js';
 
 const params = new URLSearchParams(location.search);
 export const localMode = !api() && !!params.get('src');
@@ -62,8 +63,12 @@ export function pitchMap(ball, pitchM = 20.12) {
   svg.setAttribute('class', 'pitchmap');
   const el = (tag, attrs) => { const e = document.createElementNS(ns, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); svg.appendChild(e); return e; };
   el('rect', { x: sx(-1.32), y: pad, width: sx(1.32) - sx(-1.32), height: H - 2 * pad, fill: '#d9c9a3', rx: 3 });
-  // good length band (5–8 m from the batter's stumps), lightly shaded
-  el('rect', { x: sx(-1.32), width: sx(1.32) - sx(-1.32), y: sy(pitchM - 5), height: sy(pitchM - 8) - sy(pitchM - 5), fill: '#b9d7b0', opacity: 0.6 });
+  // length patches (yorker, full, good, short), as in the 3D view; the one it pitched in stronger
+  const hitZone = ball && ball.bounce ? zoneFor(ball.bounce.from_batter_stumps) : null;
+  for (const z of LENGTH_ZONES) {
+    el('rect', { x: sx(-1.32), width: sx(1.32) - sx(-1.32), y: sy(pitchM - z.from), height: sy(pitchM - z.to) - sy(pitchM - z.from),
+      fill: z.rgb === '255,255,255' ? '#f4efe2' : `rgb(${z.rgb})`, opacity: z === hitZone ? 0.75 : 0.32 });
+  }
   for (const d of [pitchM - 1.22, 1.22]) el('line', { x1: sx(-1.32), x2: sx(1.32), y1: sy(d), y2: sy(d), stroke: '#fff', 'stroke-width': 1.5 });
   for (const d of [pitchM, 0]) el('rect', { x: sx(-0.115), y: sy(d) - 2, width: sx(0.115) - sx(-0.115), height: 4, fill: '#0d244d' });
   if (ball && ball.bounce) {
