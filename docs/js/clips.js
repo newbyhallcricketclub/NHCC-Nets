@@ -1,4 +1,5 @@
 import { lengthLabel, pitchMap } from './data.js';
+import { open3D } from './view3d.js';
 import { call, me, loginForm, whoBar, api } from './auth.js';
 
 const $ = id => document.getElementById(id);
@@ -79,10 +80,9 @@ function render() {
       lastDay = day;
     }
     const card = document.createElement('div'); card.className = 'card clip';
-    const v = document.createElement('video');
-    v.controls = true; v.playsInline = true; v.preload = 'none';
-    v.poster = i.poster_url; v.src = i.view_url;
-    card.appendChild(v);
+    const show3d = i.ball ? () => open3D(i.ball, { pitchM: i.pitch_m || 20.12,
+      title: `${Math.round(i.ball.speed_mph)} mph, ${i.ball.full_toss ? 'full toss' : lengthLabel(i.ball.bounce.from_batter_stumps)}` }) : null;
+    card.appendChild(clipPlayer(i, show3d));
     const row = document.createElement('div'); row.className = 'stats';
     if (i.ball) {
       row.appendChild(stat(String(Math.round(i.ball.speed_mph)), 'mph', `${Math.round(i.ball.speed_kmh)} km/h`));
@@ -94,6 +94,37 @@ function render() {
       row.appendChild(stat('–', '', 'no speed for this ball', true));
     }
     card.appendChild(row);
+    if (show3d) {
+      const b3 = document.createElement('button'); b3.type = 'button'; b3.className = 'ghost full btn3d'; b3.textContent = '3D view of this ball';
+      b3.onclick = show3d; card.appendChild(b3);
+    }
     list.appendChild(card);
   }
+}
+
+// The clip plays once and stops on its last frame; then watch it again as often as you like,
+// or open the 3D view of the ball.
+function clipPlayer(i, show3d) {
+  const wrap = document.createElement('div'); wrap.className = 'vwrap';
+  const v = document.createElement('video');
+  v.playsInline = true; v.muted = true; v.preload = 'none'; v.poster = i.poster_url; v.src = i.view_url;
+  v.setAttribute('playsinline', ''); v.setAttribute('muted', '');
+  const cover = document.createElement('div'); cover.className = 'vcover';
+  const btn = (cls, text, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = cls; b.textContent = text; b.onclick = e => { e.stopPropagation(); fn(); }; return b; };
+  const playBig = btn('vplay', 'Play', () => start(true));
+  playBig.setAttribute('aria-label', 'Play the clip');
+  const ends = document.createElement('div'); ends.className = 'vends hidden';
+  ends.append(btn('yellow', 'Watch again', () => start(true)));
+  if (show3d) ends.append(btn('light-on-video', '3D view', show3d));
+  cover.append(playBig, ends);
+  wrap.append(v, cover);
+  const state = s => { wrap.dataset.state = s; playBig.classList.toggle('hidden', s !== 'ready' && s !== 'paused'); ends.classList.toggle('hidden', s !== 'ended'); cover.classList.toggle('hidden', s === 'playing'); };
+  const start = fromTop => { if (fromTop) v.currentTime = 0; v.play().catch(() => state('ready')); };
+  v.addEventListener('playing', () => state('playing'));
+  v.addEventListener('ended', () => state('ended'));
+  v.addEventListener('pause', () => { if (!v.ended) state('paused'); });
+  // tap the picture while it plays to pause, tap again to carry on
+  wrap.addEventListener('click', () => { if (wrap.dataset.state === 'playing') v.pause(); else if (wrap.dataset.state === 'paused') start(false); });
+  state('ready');
+  return wrap;
 }

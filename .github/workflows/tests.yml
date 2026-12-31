@@ -24,3 +24,4 @@ jobs:
           node-version: "22"
       - run: node worker/test/api.test.mjs
       - run: node docs/test/stumps.test.mjs
+      - run: node docs/test/view3d.test.mjs
