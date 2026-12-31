@@ -27,7 +27,8 @@ async function init() {
     for (const s of ready) {
       const o = document.createElement('option');
       o.value = s.id;
-      o.textContent = sessionName(s) + (s.balls != null ? `, ${s.balls} ball${s.balls === 1 ? '' : 's'}` : '') + (s.tags_at ? ' (tagged)' : '');
+      o.textContent = sessionName(s) + (s.bowling === 'machine' ? (s.solo ? ', solo net' : ', bowling machine') : '') +
+        (s.balls != null ? `, ${s.balls} ball${s.balls === 1 ? '' : 's'}` : '') + (s.tags_at ? ' (tagged)' : '');
       $('sess').appendChild(o);
     }
     $('sess').onchange = () => load($('sess').value);
@@ -155,6 +156,9 @@ function sessionName(s) {
 }
 
 const clipById = id => R.clips.find(c => c.id === id);
+// a bowling machine session: the machine bowled every ball, so only batters are named
+const isMachine = () => !!R && (R.session || {}).bowling === 'machine';
+const person = id => !!id && id !== 'machine';
 const speed = c => (c.ball && c.ball.ok ? `${Math.round(c.ball.speed_mph)} mph` : '');
 const known = id => L.players.some(p => p.id === id);
 
@@ -274,6 +278,13 @@ function render() {
     el('div', 'muted', 'Check each group is one person and pick their name. Tap a picture to see it bigger and play the clip; from there you can take it out of the group if it’s someone else or isn’t a ball. Only people who’ve signed up can be named.'));
 
   const bw = $('bowlers'); bw.innerHTML = ''; if (shown.length) { bw.appendChild(el('h2', 'section-title', 'Bowlers')); }
+  if (isMachine() && shown.length) {
+    const g = el('div', 'group');
+    g.append(el('b', '', 'Bowling machine'), el('div', 'muted', (R.session.solo
+      ? 'A solo net: the player who uploaded it was named as the batter on every ball. Only change the batter below if someone else batted.'
+      : 'The machine bowled every ball, so only the batters need naming.')));
+    bw.appendChild(g);
+  }
   for (const g of R.bowler_groups) {
     const inGroup = g.clips.filter(cid => !outOfGroup.has(cid));
     if (!inGroup.length) continue;
@@ -331,7 +342,7 @@ function render() {
 
   const tags = buildTags();
   const shownNow = R.clips.filter(c => (!c.hidden || keep.has(c.id)) && !hide.has(c.id));
-  const missing = shownNow.filter(c => !tags.clips[c.id].bowler && !tags.clips[c.id].batter).length;
+  const missing = shownNow.filter(c => !person(tags.clips[c.id].bowler) && !person(tags.clips[c.id].batter)).length;
   $('savebar').classList.remove('hidden');
   $('left').textContent = missing ? `${missing} ball${missing > 1 ? 's' : ''} with nobody named (they’ll be kept but no one can watch them)` : 'Every ball has someone named';
 }
@@ -341,7 +352,7 @@ function singleClip(c, o) {
   const th = thumbRow([{ c, action: { label: o.poster ? 'Not a ball: put it back' : 'Put it back in its group', fn: o.back } }],
     x => o.poster ? x.poster : x.thumb_bowler, speed, 'out');
   const right = el('div', 'grow');
-  if (o.bowlerPicker) { right.appendChild(el('div', 'muted', 'Bowler')); right.appendChild(playerSelect(choice.clipBowler[c.id], pid => { choice.clipBowler[c.id] = pid; })); }
+  if (o.bowlerPicker && !isMachine()) { right.appendChild(el('div', 'muted', 'Bowler')); right.appendChild(playerSelect(choice.clipBowler[c.id], pid => { choice.clipBowler[c.id] = pid; })); }
   if (o.batterPicker) { right.appendChild(el('div', 'muted', 'Batter')); right.appendChild(playerSelect(choice.clipBatter[c.id], pid => { choice.clipBatter[c.id] = pid; })); }
   if (o.hideBox) {
     const lab = el('label', ''); lab.style.cssText = 'display:flex;gap:8px;align-items:center;font-weight:500';
@@ -365,6 +376,7 @@ function buildTags() {
       bowler = outOfGroup.has(c.id) ? choice.clipBowler[c.id] || null : (c.bowler_group ? choice.bowlerGroup[c.bowler_group] || null : null);
       batter = c.batter_stint ? choice.stint[c.batter_stint] || null : null;
     }
+    if (isMachine()) bowler = 'machine';
     clips[c.id] = { bowler, batter, keep: keep.has(c.id), hide: hide.has(c.id) };
   }
   return { session: sessionId, clips };

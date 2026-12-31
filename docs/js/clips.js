@@ -196,7 +196,7 @@ function render() {
     const card = el('div', 'card clip');
     const show3d = i.ball ? () => open3D(i.ball, { pitchM: i.pitch_m || 20.12, title: headline(i, d), hand: d.hand }) : null;
     card.appendChild(clipPlayer(i, show3d));
-    if (i.other_name) card.appendChild(el('p', 'byline', role === 'batter' ? `Bowled by ${i.other_name}` : `Bowling to ${i.other_name}`));
+    if (i.other_name) card.appendChild(el('p', 'byline', i.other === 'machine' ? 'From the bowling machine' : role === 'batter' ? `Bowled by ${i.other_name}` : `Bowling to ${i.other_name}`));
     const row = el('div', 'stats');
     if (i.ball) {
       const tiles = el('div', 'ctiles');
@@ -404,7 +404,7 @@ function playReel(list, ds) {
     count.textContent = `Ball ${k + 1} of ${list.length}`;
     const bits = [headline(i, d)];
     if (d.stumps && d.stumps.hitting) bits.push('would have hit the stumps');
-    if (i.other_name) bits.push(`${i.role === 'batter' ? 'bowled by' : 'to'} ${i.other_name}`);
+    if (i.other_name) bits.push(i.other === 'machine' ? 'from the bowling machine' : `${i.role === 'batter' ? 'bowled by' : 'to'} ${i.other_name}`);
     const day = i.date || (i.recorded_at || '').slice(0, 10);
     if (day) bits.push(new Date(day).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }));
     cap.textContent = bits.join(', ');

@@ -3,8 +3,11 @@ import numpy as np
 import cv2
 
 
-def candidates(scene, start=1, stop=None, diff_thresh=18):
-    """Small moving blobs that aren't part of a person, per frame: {i: [(x, y, area)]}."""
+def candidates(scene, start=1, stop=None, diff_thresh=18, loose=False):
+    """Small moving blobs that aren't part of a person, per frame: {i: [(x, y, area)]}.
+    loose: also accept a blob that differs from only one neighbouring frame. A machine's ball
+    can move just a pixel or two a frame where its path turns in the picture, so it overlaps
+    itself and barely differs from both neighbours."""
     lo, hi = scene.window
     stop = min(stop or hi - 1, hi - 1, len(scene.frames) - 1)
     g = scene.gray
@@ -14,7 +17,7 @@ def candidates(scene, start=1, stop=None, diff_thresh=18):
             continue
         d1 = cv2.absdiff(g[i], g[i - 1]) > diff_thresh
         d2 = cv2.absdiff(g[i + 1], g[i]) > diff_thresh
-        m = (d1 & d2 & (scene.fg[i] > 0)).astype(np.uint8)
+        m = (((d1 | d2) if loose else (d1 & d2)) & (scene.fg[i] > 0)).astype(np.uint8)
         m[scene.people[i] > 0] = 0
         n, lab, st, cen = cv2.connectedComponentsWithStats(m)
         c = []
@@ -54,13 +57,24 @@ def tracklets(cands, maxgap=3, min_len=4):
     return [t for t in tr if len(t) >= min_len]
 
 
-def assemble(tracks, min_drop=25):
+def heads_for(t, toward, min_move=12, max_angle=60):
+    """Does tracklet t move towards image point `toward` (the far stumps)?"""
+    dx, dy = t[-1][1] - t[0][1], t[-1][2] - t[0][2]
+    gx, gy = toward[0] - t[0][1], toward[1] - t[0][2]
+    mv, g = np.hypot(dx, dy), np.hypot(gx, gy)
+    return mv > min_move and g > 1 and (dx * gx + dy * gy) / (mv * g) > np.cos(np.radians(max_angle))
+
+
+def assemble(tracks, min_drop=25, toward=None):
     """Chain tracklets into one delivery. Starts from the earliest long tracklet that
-    moves down the image (ball coming down from the hand), then follows on."""
+    moves down the image (ball coming down from the hand), then follows on.
+    toward: for a bowling machine, the far stumps in the picture. The ball leaves the
+    machine below the camera, so it can climb the picture; it starts from the earliest
+    long tracklet heading for the far stumps instead."""
     tr = sorted([t for t in tracks if len(t) >= 6], key=lambda t: t[0][0])
     seed = None
     for t in tr:
-        if t[-1][2] - t[0][2] > min_drop:
+        if (heads_for(t, toward) if toward is not None else t[-1][2] - t[0][2] > min_drop):
             seed = t
             break
     if seed is None:
@@ -88,6 +102,6 @@ def assemble(tracks, min_drop=25):
     return path
 
 
-def track_ball(scene, start=1):
-    c = candidates(scene, start=start)
-    return assemble(tracklets(c))
+def track_ball(scene, start=1, toward=None):
+    c = candidates(scene, start=start, loose=toward is not None)
+    return assemble(tracklets(c), toward=toward)

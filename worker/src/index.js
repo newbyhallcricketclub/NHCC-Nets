@@ -67,6 +67,9 @@ async function route(req, env, url) {
   if (p === '/api/my-clips' && m === 'GET') return myClips(env, me, url);
   const bm = p.match(/^\/api\/players\/(p-[A-Za-z0-9]{1,16})\/bats$/);
   if (bm && m === 'PUT') return setBats(req, env, me, bm[1]);
+  // players can upload (and delete) their own bowling machine sessions; everything else is for coaches
+  const sm = p.match(/^\/api\/sessions\/([A-Za-z0-9_-]{1,64})(?:\/(.*))?$/);
+  if (sm && me.role !== 'coach') return playerSession(req, env, me, sm[1], sm[2] || '', m);
 
   requireCoach(me);
   if (p === '/api/players' && m === 'GET') {
@@ -84,30 +87,12 @@ async function route(req, env, url) {
     await putJSON(env, 'settings.json', st);
     return json(st);
   }
-  const sm = p.match(/^\/api\/sessions\/([A-Za-z0-9_-]{1,64})(?:\/(.*))?$/);
   if (sm) {
     const [, sid, rest = ''] = sm;
     const base = `sessions/${sid}/`;
-    if (rest === '' && m === 'PUT') {
-      const s = await req.json();
-      s.id = sid;
-      await putJSON(env, base + 'session.json', s);
-      await setStatus(env, sid, { state: 'uploading', uploaded_by: me.email });
-      return json({ ok: true });
-    }
-    // empty.jpg from setup, empty-2.jpg, empty-3.jpg… after each Recalibrate
-    if (/^empty(-\d{1,3})?\.jpg$/.test(rest) && m === 'PUT') { await putBody(env, base + rest, req); return json({ ok: true }); }
-    const cm = rest.match(/^clips\/([A-Za-z0-9_-]{1,40}\.(mp4|webm|mov))$/);
-    if (cm && m === 'PUT') { await putBody(env, base + 'clips/' + cm[1], req); return json({ ok: true }); }
-    if (rest === '' && m === 'DELETE') return deleteSession(env, sid, me);
-    if (rest === 'process' && m === 'POST') {
-      // called when an upload finishes, and by the tagging page's "Process now" button
-      await setStatus(env, sid, { state: 'uploaded', uploaded_at: now(), error: null, clip_bytes: await prefixBytes(env, base + 'clips/') });
-      await checkStorage(env);
-      const started = await startProcessing(env, `session ${sid}`);
-      if (started) await setStatus(env, sid, { started_at: now() });
-      return json({ ok: true, started });
-    }
+    if (rest === '' && m === 'PUT') return putSession(env, sid, await req.json(), me);
+    const up = await sessionUpload(req, env, me, sid, rest, m);
+    if (up) return up;
     if (rest === 'results' && m === 'GET') {
       const results = await getJSON(env, base + 'out/results.json', null);
       if (!results) throw httpError(404, 'Not processed yet');
@@ -118,6 +103,57 @@ async function route(req, env, url) {
     if (rest === 'tags' && m === 'PUT') return saveTags(req, env, sid, me);
   }
   throw httpError(404, 'Not found');
+}
+
+// ---------------- uploading a session ----------------
+
+async function putSession(env, sid, s, me) {
+  const base = `sessions/${sid}/`;
+  const cur = await getJSON(env, base + 'session.json', null);
+  const pl = await getJSON(env, 'players.json', { players: [] });
+  s.id = sid;
+  s.bowling = s.bowling === 'machine' ? 'machine' : 'bowlers';
+  // a solo net: one batter facing the machine, named on every ball by itself
+  const solo = s.bowling === 'machine' && s.solo && pl.players.some(x => x.id === s.solo.player) ? { player: s.solo.player } : null;
+  if (solo) s.solo = solo; else delete s.solo;
+  s.owner = (cur && cur.owner) || me.email;
+  await putJSON(env, base + 'session.json', s);
+  await setStatus(env, sid, { state: 'uploading', uploaded_by: me.email, bowling: s.bowling, solo: !!solo });
+  return json({ ok: true });
+}
+
+// the stills, clips and Process now: the same for a coach and for a player's own session
+async function sessionUpload(req, env, me, sid, rest, m) {
+  const base = `sessions/${sid}/`;
+  // empty.jpg from setup, empty-2.jpg, empty-3.jpg… after each Recalibrate
+  if (/^empty(-\d{1,3})?\.jpg$/.test(rest) && m === 'PUT') { await putBody(env, base + rest, req); return json({ ok: true }); }
+  const cm = rest.match(/^clips\/([A-Za-z0-9_-]{1,40}\.(mp4|webm|mov))$/);
+  if (cm && m === 'PUT') { await putBody(env, base + 'clips/' + cm[1], req); return json({ ok: true }); }
+  if (rest === '' && m === 'DELETE') return deleteSession(env, sid, me);
+  if (rest === 'process' && m === 'POST') {
+    // called when an upload finishes, and by the tagging page's "Process now" button
+    await setStatus(env, sid, { state: 'uploaded', uploaded_at: now(), error: null, clip_bytes: await prefixBytes(env, base + 'clips/') });
+    await checkStorage(env);
+    const started = await startProcessing(env, `session ${sid}`);
+    if (started) await setStatus(env, sid, { started_at: now() });
+    return json({ ok: true, started });
+  }
+  return null;
+}
+
+async function playerSession(req, env, me, sid, rest, m) {
+  const cur = await getJSON(env, `sessions/${sid}/session.json`, null);
+  if (cur && cur.owner !== me.email) throw httpError(403, 'Only coaches can do that');
+  if (rest === '' && m === 'PUT') {
+    const s = await req.json();
+    if (s.bowling !== 'machine' || !s.solo || !(me.players || []).includes(s.solo.player))
+      throw httpError(403, 'Players can upload their own bowling machine sessions. Sessions with bowlers are uploaded by a coach.');
+    return putSession(env, sid, s, me);
+  }
+  if (!cur) throw httpError(403, 'Only coaches can do that');
+  const up = await sessionUpload(req, env, me, sid, rest, m);
+  if (up) return up;
+  throw httpError(403, 'Only coaches can do that');
 }
 
 // ---------------- accounts ----------------
@@ -259,19 +295,47 @@ async function setStatus(env, sid, patch) {
   return st;
 }
 
+// 'machine' stands in for the bowler when a bowling machine bowled. It isn't a player, so it
+// has no list of clips and doesn't count as someone being named.
+const MACHINE = 'machine';
+const named = id => !!id && id !== MACHINE;
+
 async function saveTags(req, env, sid, me) {
   const base = `sessions/${sid}/`;
   const results = await getJSON(env, base + 'out/results.json', null);
   if (!results) throw httpError(404, 'Not processed yet');
   const body = await req.json();
+  const out = await writeTags(env, sid, results, body, me.email);
+  await startProcessing(env, `tags for ${sid}`);     // learns everyone's look for next time
+  return json(out);
+}
+
+// After processing, a solo bowling machine session is tagged by itself: the machine bowled
+// every ball and the player who uploaded it batted. Once a coach changes the tags, they're left alone.
+async function autoTagSolo(env, sid) {
+  const base = `sessions/${sid}/`;
+  const sess = await getJSON(env, base + 'session.json', null);
+  if (!sess || sess.bowling !== 'machine' || !sess.solo || !sess.solo.player) return null;
+  const old = await getJSON(env, base + 'tags.json', null);
+  if (old && old.tagged_by !== 'auto') return null;
+  const results = await getJSON(env, base + 'out/results.json', null);
+  if (!results) return null;
+  const clips = {};
+  for (const c of results.clips) clips[c.id] = { bowler: MACHINE, batter: sess.solo.player };
+  return writeTags(env, sid, results, { clips }, 'auto');
+}
+
+async function writeTags(env, sid, results, body, by) {
+  const base = `sessions/${sid}/`;
   const pl = await getJSON(env, 'players.json', { players: [] });
   const known = new Set(pl.players.map(x => x.id));
+  const machine = (results.session || {}).bowling === 'machine';
   const old = await getJSON(env, base + 'tags.json', { clips: {} });
-  const tags = { session: sid, tagged_at: now(), tagged_by: me.email, clips: {} };
+  const tags = { session: sid, tagged_at: now(), tagged_by: by, clips: {} };
   for (const c of results.clips) {
     const t = (body.clips || {})[c.id] || {};
     tags.clips[c.id] = {
-      bowler: known.has(t.bowler) ? t.bowler : null,
+      bowler: machine || t.bowler === MACHINE ? MACHINE : known.has(t.bowler) ? t.bowler : null,
       batter: known.has(t.batter) ? t.batter : null,
       keep: !!t.keep,          // a held-back clip (no ball found) the coach says is a real ball
       hide: !!t.hide,          // a clip the coach says isn't a ball
@@ -279,12 +343,11 @@ async function saveTags(req, env, sid, me) {
   }
   await putJSON(env, base + 'tags.json', tags);
   await setStatus(env, sid, { tags_at: now() });
-  await startProcessing(env, `tags for ${sid}`);     // learns everyone's look for next time
   // rebuild the per-player index for everyone tagged in this session, before or after
   const touched = new Set();
   for (const t of [...Object.values(old.clips || {}), ...Object.values(tags.clips)]) {
-    if (t.bowler) touched.add(t.bowler);
-    if (t.batter) touched.add(t.batter);
+    if (named(t.bowler)) touched.add(t.bowler);
+    if (named(t.batter)) touched.add(t.batter);
   }
   const sess = results.session || {};
   for (const pid of touched) {
@@ -310,7 +373,7 @@ async function saveTags(req, env, sid, me) {
     }
     await putJSON(env, key, idx);
   }
-  return json({ ok: true, tagged: Object.values(tags.clips).filter(t => t.bowler || t.batter).length });
+  return { ok: true, tagged: Object.values(tags.clips).filter(t => named(t.bowler) || named(t.batter)).length };
 }
 
 async function myClips(env, me, url) {
@@ -324,7 +387,7 @@ async function myClips(env, me, url) {
       const pre = `sessions/${e.session}/out/`;
       const link = async f => f ? `${url.origin}/files/${pre}${f}?${await signQuery(env, pre + f)}` : null;
       out.push({ ...e, player: p.id, player_name: p.name, bats: p.bats || null,
-        other_name: e.other && byId.has(e.other) ? byId.get(e.other).name : null,
+        other_name: e.other === MACHINE ? 'Bowling machine' : e.other && byId.has(e.other) ? byId.get(e.other).name : null,
         other_bats: e.other && byId.has(e.other) ? (byId.get(e.other).bats || null) : null,
         view_url: await link(e.view), poster_url: await link(e.poster),
         closeup_url: await link(e.closeup), closeup_poster_url: await link(e.closeup_poster), pose_img_url: await link(e.pose_img) });
@@ -398,7 +461,7 @@ async function clearUntagged(env, { maxSessions = 3, nowMs = Date.now() } = {}) 
     let n = 0;
     for (const c of results.clips) {
       const t = (tags.clips || {})[c.id] || {};
-      if (t.bowler || t.batter || c.deleted) continue;
+      if (named(t.bowler) || named(t.batter) || c.deleted) continue;
       for (const k of [c.file, c.view && 'out/' + c.view, c.poster && 'out/' + c.poster,
         c.thumb_bowler && 'out/' + c.thumb_bowler, c.thumb_batter && 'out/' + c.thumb_batter,
         c.closeup && 'out/' + c.closeup, c.closeup_poster && 'out/' + c.closeup_poster, c.pose_img && 'out/' + c.pose_img]) if (k) keys.push(base + k);
@@ -420,7 +483,7 @@ async function deleteSession(env, sid, me) {
   const tags = await getJSON(env, base + 'tags.json', { clips: {} });
   // take this session out of every tagged player's list first
   const touched = new Set();
-  for (const t of Object.values(tags.clips || {})) { if (t.bowler) touched.add(t.bowler); if (t.batter) touched.add(t.batter); }
+  for (const t of Object.values(tags.clips || {})) { if (named(t.bowler)) touched.add(t.bowler); if (named(t.batter)) touched.add(t.batter); }
   for (const pid of touched) {
     const key = `index/players/${pid}.json`;
     const idx = await getJSON(env, key, null);
@@ -537,8 +600,13 @@ async function internal(req, env, url, p) {
   if (p === '/internal/status' && req.method === 'POST') {
     const sid = url.searchParams.get('id') || '';
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(sid)) throw httpError(400, 'Bad id');
-    const st = await setStatus(env, sid, await req.json());
+    const patch = await req.json();
+    const st = await setStatus(env, sid, patch);
     if (st.out_bytes != null) await checkStorage(env);
+    if (patch.state === 'ready') {
+      try { const t = await autoTagSolo(env, sid); if (t) st.auto_tagged = t.tagged; }
+      catch (e) { console.log('auto-tag failed', sid, e.message); }
+    }
     return json(st);
   }
   throw httpError(404, 'Not found');

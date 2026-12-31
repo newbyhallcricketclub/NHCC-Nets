@@ -76,7 +76,7 @@ def _advance(state, dt):
     return (X, Y, D, vx, vy, vd)
 
 
-def flight_path(cam, p, tb, post, post_t, step=0.01):
+def flight_path(cam, p, tb, post, post_t, step=0.01, start_d=1.3):
     """Points along the flight for the 3D view: the fitted flight from the first sighting to
     the bounce, then off the pitch to the batter's stumps. The bit after the bounce is fitted
     to the first sightings after it (before the batter can get bat on it), with sensible
@@ -84,11 +84,11 @@ def flight_path(cam, p, tb, post, post_t, step=0.01):
     Returns {"dt", "pts": [[x, height, d], ...], "from": first seen, "bounce": index, "seen": last seen}.
     Points before "from" and after "seen" are estimates."""
     # before the first sighting (the bowler's body often hides the ball): run the same flight
-    # backwards to the hand, which is about at the popping crease
+    # backwards to the hand, which is about at the popping crease (or to the machine)
     back = []
     state = tuple(float(v) for v in p)
     t = 0.0
-    while state[2] > 1.3 and t > -0.4:
+    while state[2] > start_d and t > -0.4:
         state = _advance(state, -step); t -= step
         if state[1] > 3.2:
             break
@@ -152,18 +152,45 @@ def stumps_verdict(path3d, L):
     return None
 
 
-def cut_at_bounce(path):
-    """Keep sightings up to the bounce: the image y peaks, then turns back up."""
+def cut_at_bounce(path, machine=False):
+    """Keep sightings up to the bounce: the image y peaks, then turns back up.
+
+    A bowling machine lets the ball go below the camera, so in the picture the ball is often
+    already climbing towards the far stumps before it pitches; there the bounce shows as the
+    first sharp upward turn instead."""
     ys = [p[2] for p in path]
+    if not machine:
+        for i in range(3, len(ys) - 3):
+            if ys[i] >= max(ys[:i]) and ys[i] - ys[i + 3] > 6:
+                return path[:i + 1], True
+        return path, False
+    turn = [None] * len(ys)
     for i in range(3, len(ys) - 3):
-        if ys[i] >= max(ys[:i]) and ys[i] - ys[i + 3] > 6:
-            return path[:i + 1], True
+        turn[i] = (ys[i] - ys[i - 3]) - (ys[i + 3] - ys[i])     # how much sharper it climbs after i
+    for i in range(3, len(ys) - 3):
+        if turn[i] > 8:
+            j = max(range(i, min(i + 4, len(ys) - 3)), key=lambda k: turn[k])
+            return path[:j + 1], True
     return path, False
 
 
-def fit(cam, path, ts):
-    """Returns a dict of results, or None if there isn't enough of the flight."""
-    pre, saw_bounce = cut_at_bounce(path)
+def machine_release(cam, mouth, height=1.0):
+    """How far down the pitch the machine lets the ball go (m), from where it was tapped on
+    the picture, taking the mouth to be about a metre up. Falls back to the bowling crease."""
+    if not mouth:
+        return 1.2
+    u, v = mouth
+    if abs(v - cam.yh) < 2 or (cam.h - height) * (v - cam.yh) <= 0:
+        return 1.2
+    d = cam.f * (cam.h - height) / (v - cam.yh) - cam.Z0
+    return float(min(max(d, -2.0), cam.pitch - 4.0))
+
+
+def fit(cam, path, ts, machine=None):
+    """Returns a dict of results, or None if there isn't enough of the flight.
+    machine: the machine's mouth in the picture (pixels) for a bowling machine session."""
+    md = machine_release(cam, machine) if machine is not None else None
+    pre, saw_bounce = cut_at_bounce(path, machine=md is not None)
     if len(pre) < 8:
         return None
     pts = np.array([[p[1], p[2]] for p in pre])
@@ -180,13 +207,19 @@ def fit(cam, path, ts):
         # Priors: the front foot lands at the popping crease, so the ball leaves the hand
         # about 1.4 m past the stumps and is usually first picked up a couple of frames later;
         # and it leaves the hand roughly at head-and-arm height.
-        prior = [(p[2] - (1.4 + p[5] * 2 * frame_dt)) / 0.8, (p[1] - 1.9) / 0.5]
+        # A machine lets go from its mouth, about a metre up; where that is down the pitch is
+        # only roughly known from the tap, so that prior is loose.
+        if md is None:
+            prior = [(p[2] - (1.4 + p[5] * 2 * frame_dt)) / 0.8, (p[1] - 1.9) / 0.5]
+        else:
+            prior = [(p[2] - (md + p[5] * 2 * frame_dt)) / 2.0, (p[1] - 1.1) / 0.7]
         return np.concatenate([r, prior])
 
     best = None
-    for d0 in (1.5, 3.0):
-        for sp in (17.0, 28.0):
-            r = least_squares(res, [0.0, 1.9, d0, 0.0, 0.0, sp], loss="soft_l1", f_scale=2.0,
+    inits = ([(d0, sp, 1.9) for d0 in (1.5, 3.0) for sp in (17.0, 28.0)] if md is None else
+             [(md + dd, sp, 1.1) for dd in (0.3, 1.8) for sp in (18.0, 30.0)])
+    for d0, sp, y0 in inits:
+            r = least_squares(res, [0.0, y0, d0, 0.0, 0.0, sp], loss="soft_l1", f_scale=2.0,
                               max_nfev=300)
             if best is None or r.cost < best.cost:
                 best = r
@@ -205,7 +238,8 @@ def fit(cam, path, ts):
     post = path[len(pre):] if saw_bounce else []
     t0 = ts[fr[0]]
     try:
-        path3d = flight_path(cam, p, tb, [(q[1], q[2]) for q in post], [ts[q[0]] - t0 for q in post])
+        path3d = flight_path(cam, p, tb, [(q[1], q[2]) for q in post], [ts[q[0]] - t0 for q in post],
+                             start_d=md if md is not None else 1.3)
     except Exception:
         path3d = None
     at_stumps = stumps_verdict(path3d, cam.pitch)
@@ -225,4 +259,5 @@ def fit(cam, path, ts):
         "first_frame": fr[0],
         "path3d": path3d,
         "at_stumps": at_stumps,
+        **({"machine_d": round(md, 2)} if md is not None else {}),
     }

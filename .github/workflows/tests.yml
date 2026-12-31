@@ -15,6 +15,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -r processing/requirements.txt
       - run: python processing/tests/test_flight.py
+      - run: python processing/tests/test_machine.py
   worker:
     runs-on: ubuntu-latest
     steps:
@@ -26,3 +27,4 @@ jobs:
       - run: node docs/test/stumps.test.mjs
       - run: node docs/test/view3d.test.mjs
       - run: node docs/test/batting.test.mjs
+      - run: node docs/test/machine.test.mjs

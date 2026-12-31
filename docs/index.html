@@ -37,6 +37,7 @@
   <h2 class="section-title" id="moreTitle">For coaches</h2>
   <ul class="navlist" id="more">
     <li id="iRecord"><a href="record.html"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="13" height="12" rx="2.5"/><path d="M15.5 10.5l6-3.5v10l-6-3.5"/></svg></span><span class="txt"><b>Record nets</b><span class="d">Phone on a tripod behind the bowler’s stumps saves a clip of every ball.</span></span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a></li>
+    <li id="iSolo" hidden><a href="record.html?machine=1"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="10" height="8" rx="2"/><circle cx="8" cy="11" r="3.2"/><path d="M6 19v2M10 19v2"/><circle cx="19.5" cy="7" r="1.6" fill="currentColor"/><path d="M12.5 8.5c2-1.6 3.6-2 5-1.6"/></svg></span><span class="txt"><b>Solo net with a bowling machine</b><span class="d">Set the phone up behind the machine and bat; your balls come back to you.</span></span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a></li>
     <li id="iTag"><a href="tag.html"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c.6-3.4 3-5.5 6-5.5s5.4 2.1 6 5.5"/><path d="M16 11l2 2 4-4"/></svg></span><span class="txt"><b>Tag a session</b><span class="d">Confirm who bowled and who batted once the clips are processed.</span></span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a></li>
     <li id="iClips"><a href="clips.html"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M10 9l5 3-5 3z" fill="currentColor"/></svg></span><span class="txt"><b>My clips</b><span class="d">Your balls back, with speed and where they pitched.</span></span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a></li>
     <li id="iHelp"><a href="help.html"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.3a2.6 2.6 0 0 1 5 .9c0 1.7-2.5 2.2-2.5 3.8"/><circle cx="12" cy="17" r=".6" fill="currentColor"/></svg></span><span class="txt"><b>Help and setup guide</b><span class="d">How it all works, for players, parents and coaches.</span></span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a></li>
@@ -70,11 +71,12 @@ function show(m) {
     };
     actions.appendChild(lb);
     $('moreTitle').textContent = 'For coaches';
-    $('iRecord').hidden = $('iTag').hidden = false; $('iClips').hidden = true;
+    $('iRecord').hidden = $('iTag').hidden = false; $('iClips').hidden = $('iSolo').hidden = true;
     return;
   }
   $('loginBox').innerHTML = '';
   const coach = m.role === 'coach';
+  $('iSolo').hidden = false;
   acc.classList.remove('hidden'); acc.innerHTML = '';
   const who = document.createElement('span'); who.className = 'who';
   who.append('Logged in as ');
