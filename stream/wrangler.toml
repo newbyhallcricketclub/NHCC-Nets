@@ -1,0 +1,20 @@
+name = "nhcc-stream"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+# Everything is kept in one small private database inside this service.
+[[durable_objects.bindings]]
+name = "BOOK"
+class_name = "Book"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Book"]
+
+# 07:00 UTC daily: chase matches that aren't cleared yet, and delete old records.
+[triggers]
+crons = ["0 7 * * *"]
+
+# Secrets (set by the deploy workflow from the GitHub repository's secrets):
+#   STREAM_ADMINS  emails of people who can run match consents, separated by commas
+#   MAIL_URL, MAIL_KEY   the club Gmail's mail script, shared with the nets app
