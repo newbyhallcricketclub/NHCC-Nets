@@ -73,19 +73,31 @@ Keep the phone on charge or a power bank: the screen stays on for the whole sess
 
 **Record nets** has a **Bowlers | Bowling machine** choice (the home page's *Solo net with a
 bowling machine* link opens it ready chosen). Set up as above with the tripod behind the
-machine, then, after the stumps, tap where the ball comes out of the machine. While
+machine. After the stumps, tapping where the ball comes out of the machine is optional. While
 recording, the phone runs two overlapping 8.5-second recordings, started 3.5 seconds apart,
-and watches a narrow strip from the machine's mouth towards the far stumps. A small, quick
-flicker there with nothing big moving is a ball leaving the machine. A recording that
-contains one is kept, with the moment noted; the rest are thrown away. Every ball lands in a
-recording with at least a second before it and 3.5 seconds after. Phones that can't run two
+and has three ways to tell a ball has gone:
+
+- **The mouth** (if tapped): a small, quick flicker in a narrow strip from the machine's
+  mouth towards the far stumps, with nothing big moving.
+- **The ball in flight**: in a sharper close-up of the air over the pitch (from 1.5 m in front
+  of the stumps to just past halfway, worked out from the stumps setup), a small patch that
+  differs from the frames either side and moves towards the far stumps for four frames,
+  slowing as it goes. Nothing new is followed in the batter's box.
+- **Sound**: a short, sharp sound well above the hall's usual level that dies away again
+  (the machine firing, or the bat). The microphone is analysed on the phone and never
+  recorded; clips have no sound.
+
+Triggers within 1.5 seconds of each other count as one ball, timed by the most precise. A
+recording with a ball is kept, with the moment and the trigger noted; the rest are thrown
+away. Every ball lands in a recording with at least 1.5 seconds before it and 3.5 after. Phones that can't run two
 recordings at once fall back to back-to-back clips. When uploading, the batter is chosen
 (a coach can choose "several batters" instead).
 
-Processing uses the noted moment instead of looking for a bowler. It starts the clip a
-second before the ball, looks for a ball heading for the far stumps (it often climbs the
+Processing uses the noted moment instead of looking for a bowler (searching from up to a
+second earlier for a sound or a ball first seen in flight). It starts the clip just before the ball, looks for a ball heading for the far stumps (it often climbs the
 picture, as it leaves the machine below the camera), finds the bounce from the first sharp
-upward turn, and fits the flight from the machine's height.
+upward turn, and fits the flight from the machine's height. Machine clips where no ball is
+found are held back, like clips with bowlers.
 
 ## How processing works
 

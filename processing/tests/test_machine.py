@@ -22,7 +22,7 @@ W, H, FPS = 720, 1280, 30
 MOUTH = (0.7, 0.95, 0.8)        # X, height, distance down the pitch (m)
 
 
-def make_clip(path, mph, short, launch=1.5, seconds=6.0, seed=2):
+def make_clip(path, mph, short, launch=1.5, seconds=6.0, seed=2, ball=True):
     cam = Camera.from_taps(TAPS, W, H)
     sp = mph / 2.23694
     lo, hi = -0.5, 0.3
@@ -55,7 +55,7 @@ def make_clip(path, mph, short, launch=1.5, seconds=6.0, seed=2):
             q = _fly(p, [dt])[0]
         elif tb <= dt < tb + 0.4:
             q = _fly(after, [dt - tb])[0]
-        if q is not None and q[1] >= 0:
+        if ball and q is not None and q[1] >= 0:
             r = max(1.6, 0.036 * cam.f / (cam.Z0 + q[2]))
             cv2.circle(f, P(*q), int(round(r)), (235, 238, 240), -1, cv2.LINE_AA)
         f = np.clip(f.astype(np.int16) + rng.integers(-3, 4, f.shape, dtype=np.int16), 0, 255).astype(np.uint8)
@@ -65,12 +65,15 @@ def make_clip(path, mph, short, launch=1.5, seconds=6.0, seed=2):
     return [float(mouth[0]) / W, float(mouth[1]) / H]
 
 
-def check(mph, short):
+def check(mph, short, tapped=True, trigger="mouth", launch_at=1.5):
     with tempfile.TemporaryDirectory() as td:
         clip = Path(td) / "c001.mp4"
         mouth = make_clip(clip, mph, short)
+        if not tapped:
+            mouth = None
         res, sig = process_clip({"path": str(clip), "out": td, "id": "c001", "taps": {**TAPS, "machine": mouth},
-                                 "pitch_yards": 22.0, "empty": None, "machine": mouth, "launch_at": 1.5})
+                                 "pitch_yards": 22.0, "empty": None, "bowling": "machine", "machine": mouth,
+                                 "launch_at": launch_at, "trigger": trigger})
         assert res["status"] == "delivery", res
         assert res["hidden"] is False and res["bowler"] == "machine"
         assert sig["bowler"] is None, "no bowler's look to learn from a machine"
@@ -78,7 +81,7 @@ def check(mph, short):
         b = res["ball"]
         assert abs(b["speed_mph"] - mph) / mph < 0.08, f"speed {b['speed_mph']} vs {mph}"
         assert abs(b["bounce"]["from_batter_stumps"] - short) < 1.2, (b["bounce"], short)
-        assert abs(b["release"]["height"] - MOUTH[1]) < 0.4, b["release"]
+        assert abs(b["release"]["height"] - MOUTH[1]) < (0.4 if tapped else 0.6), b["release"]
         assert (Path(td) / "view" / "c001.mp4").exists()
         return res
 
@@ -89,6 +92,21 @@ def test_machine_good_length():
 
 def test_machine_quick_full():
     check(72, 2.5)
+
+
+def test_machine_out_of_sight_heard():
+    """The machine's mouth couldn't be tapped and the ball was kept from a sound (here the bat,
+    so the noted moment is later than the ball left)."""
+    check(60, 4.0, tapped=False, trigger="sound", launch_at=1.9)
+
+
+def test_sound_with_no_ball_is_held_back():
+    with tempfile.TemporaryDirectory() as td:
+        clip = Path(td) / "c001.mp4"
+        make_clip(clip, 60, 4.0, ball=False)
+        res, _ = process_clip({"path": str(clip), "out": td, "id": "c001", "taps": dict(TAPS), "pitch_yards": 22.0,
+                               "empty": None, "bowling": "machine", "machine": None, "launch_at": 1.5, "trigger": "sound"})
+        assert res["status"] == "ball_not_tracked" and res["hidden"] is True, res
 
 
 if __name__ == "__main__":
