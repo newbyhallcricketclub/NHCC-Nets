@@ -107,7 +107,8 @@ const ball = { ok: true, speed_mph: 52.3, speed_kmh: 84.2, bounce: { d: 14, x: 0
   at_stumps: { x: 0.1, height: 0.4, hitting: true, predicted: true, time: 0.62 } };
 const results = { session: { id: sid, net: 'Net 1', date: '2027-02-21' }, pitch_m: 20.12, clips: [
   { id: 'c001', status: 'delivery', hidden: false, ball, view: 'view/c001.mp4', poster: 'img/c001.jpg', recorded_at: '2027-02-21T18:31:00Z',
-    closeup: 'view/c001_bat.mp4', closeup_poster: 'img/c001_bat.jpg', stance: 'right' },
+    closeup: 'view/c001_bat.mp4', closeup_poster: 'img/c001_bat.jpg', stance: 'right',
+    pose: { frame: 80, head_x: -0.1, ball_x: -0.05, gap: -0.05, outside: 0, moved: -0.04, gap_before: -0.09 }, pose_img: 'img/c001_pose.jpg' },
   { id: 'c002', status: 'ball_not_tracked', hidden: true, view: 'view/c002.mp4', poster: 'img/c002.jpg', recorded_at: '2027-02-21T18:32:00Z' },
   { id: 'c003', status: 'delivery', hidden: false, ball, view: 'view/c003.mp4', poster: 'img/c003.jpg', recorded_at: '2027-02-21T18:33:00Z' }],
   bowler_groups: [], batter_stints: [], batter_groups: [] };
@@ -159,6 +160,9 @@ assert.equal(pc.clips.find(c => c.clip === 'c003').other_name, null, 'an untagge
 r = await call('GET', new URL(ac.clips[0].closeup_url).pathname + new URL(ac.clips[0].closeup_url).search);
 assert.equal(r.status, 200, 'close-up link works'); assert.equal(r.data.byteLength, 400);
 assert.equal(pc.clips.find(c => c.clip === 'c003').closeup_url, null, 'no close-up, no link');
+assert.equal(ac.clips[0].pose.gap, -0.05, 'body position comes through');
+assert.ok(ac.clips[0].pose_img_url.includes('c001_pose.jpg'), 'with a link to the picture');
+assert.equal(pc.clips.find(c => c.clip === 'c003').pose_img_url, null);
 
 // batting hand: the player or their parent can set it, not someone else; coaches can
 r = await call('PUT', `/api/players/${adultId}/bats`, { token: adult.token, body: { bats: 'left' } });
@@ -209,9 +213,10 @@ await call('PUT', `/api/sessions/${sid2}`, { token: coach.token, body: { net: 'N
 for (const c of ['c001', 'c002', 'c003']) {
   await call('PUT', `/api/sessions/${sid2}/clips/${c}.mp4`, { token: coach.token, body: video, raw: true, headers: { 'Content-Type': 'video/mp4' } });
   await put(`sessions/${sid2}/out/view/${c}.mp4`, video, 'video/mp4'); await put(`sessions/${sid2}/out/img/${c}.jpg`, new Uint8Array([9]), 'image/jpeg');
+  await put(`sessions/${sid2}/out/view/${c}_bat.mp4`, video, 'video/mp4'); await put(`sessions/${sid2}/out/img/${c}_pose.jpg`, new Uint8Array([9]), 'image/jpeg');
 }
 const results2 = JSON.parse(JSON.stringify(results)); results2.session.id = sid2;
-results2.clips.forEach(c => { c.file = `clips/${c.id}.mp4`; c.thumb_bowler = `img/${c.id}.jpg`; });
+results2.clips.forEach(c => { c.file = `clips/${c.id}.mp4`; c.thumb_bowler = `img/${c.id}.jpg`; c.closeup = `view/${c.id}_bat.mp4`; c.pose_img = `img/${c.id}_pose.jpg`; });
 await put(`sessions/${sid2}/out/results.json`, JSON.stringify(results2), 'application/json');
 await call('POST', `/api/sessions/${sid2}/process`, { token: coach.token });
 await call('POST', `/internal/status?id=${sid2}`, { headers: { 'X-Nets-Key': internalKey() }, body: { state: 'ready' } });
@@ -222,6 +227,7 @@ cu = await clearUntagged(env, { nowMs: Date.now() + 29 * 86400_000 });
 assert.deepEqual(cu.done.find(d => d.session === sid2), { session: sid2, deleted: 2 });
 const left = (await env.BUCKET.list({ prefix: `sessions/${sid2}/` })).objects.map(o => o.key);
 assert.ok(left.includes(`sessions/${sid2}/clips/c001.mp4`) && left.includes(`sessions/${sid2}/out/view/c001.mp4`));
+assert.ok(left.includes(`sessions/${sid2}/out/img/c001_pose.jpg`), 'the tagged clip keeps its body-position picture');
 assert.ok(!left.some(k => /c00[23]/.test(k)), 'untagged clips gone: ' + left.join(','));
 const r2 = await (await env.BUCKET.get(`sessions/${sid2}/out/results.json`)).json();
 assert.deepEqual(r2.clips.map(c => !!c.deleted), [false, true, true]);

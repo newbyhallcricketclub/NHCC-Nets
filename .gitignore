@@ -10,3 +10,6 @@ tags*.json
 __pycache__/
 *.pyc
 .DS_Store
+
+# body-pose model: downloaded by the processing workflow, not kept in the repo
+processing/models/

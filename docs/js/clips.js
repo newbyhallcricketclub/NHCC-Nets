@@ -2,6 +2,7 @@ import { lengthLabel, pitchMap } from './data.js';
 import { open3D } from './view3d.js';
 import { LENGTH_ZONES } from './lengths.js';
 import { describe, matches, figures, guessHand, lineShort } from './batting.js';
+
 import { call, me, loginForm, whoBar, api } from './auth.js';
 
 const $ = id => document.getElementById(id);
@@ -159,6 +160,7 @@ function renderTotals(shown, ds) {
   }
   if (role === 'batter' && f.reaction) totals.appendChild(stat(f.reaction.toFixed(2), 's', 'to reach you'));
   if (f.judged) totals.appendChild(stat(String(f.hitting), `of ${f.judged}`, role === 'batter' ? 'would have hit' : 'on the stumps'));
+  if (role === 'batter' && f.bodies) totals.appendChild(stat(String(f.headOver), `of ${f.bodies}`, 'head over the ball'));
 }
 
 // ---------------------------------------------------------------------------------------
@@ -208,12 +210,44 @@ function render() {
       row.appendChild(stat('–', '', 'no speed for this ball', true));
     }
     card.appendChild(row);
+    if (d.body) card.appendChild(bodyBox(i, d.body));
     if (show3d) {
       const b3 = el('button', 'ghost full btn3d', '3D view of this ball'); b3.type = 'button';
       b3.onclick = show3d; card.appendChild(b3);
     }
     list.appendChild(card);
   }
+}
+
+// body position when the ball reached the batter: the picture with the body drawn on and the
+// line of the ball dashed, and what it shows in words
+function bodyBox(i, body) {
+  const box = el('div', 'body');
+  box.appendChild(el('h4', null, 'Body position as the ball arrived'));
+  const grid = el('div', 'body-grid');
+  if (i.pose_img_url) {
+    const b = el('button', 'body-pic'); b.type = 'button';
+    b.setAttribute('aria-label', 'Show the body-position picture larger');
+    const img = document.createElement('img');
+    img.src = i.pose_img_url; img.alt = 'The batter as the ball arrived, with the body drawn on and the line of the ball dashed in red';
+    img.loading = 'lazy';
+    b.appendChild(img);
+    b.onclick = () => { const big = box.classList.toggle('big'); b.setAttribute('aria-label', big ? 'Show the picture smaller' : 'Show the body-position picture larger'); };
+    grid.appendChild(b);
+  }
+  const list = el('div', 'body-list');
+  for (const k of ['head', 'moved', 'balance']) {
+    const w = body[k];
+    if (!w) continue;
+    const r = el('div', 'body-row' + (w.good ? ' good' : ''));
+    const b = el('b', null, w.big);
+    if (w.unit) b.appendChild(el('small', null, w.unit));
+    r.append(b, el('span', null, w.label));
+    list.appendChild(r);
+  }
+  grid.appendChild(list);
+  box.appendChild(grid);
+  return box;
 }
 
 function headline(i, d) {

@@ -78,6 +78,11 @@ For each clip (`processing/nets/`):
 - **Batter close-up**: a second, smaller video cropped steadily around the batter, centred
   on where the picture differs from the empty net. Where the batter stands beside the
   stumps also gives a first guess at whether they bat right- or left-handed.
+- **Body position**: Google's MediaPipe pose model finds the batter's head, shoulders, hips
+  and feet as the ball arrives (and a moment before). From that: the head's distance from
+  the line of the ball, how far it moved across, and whether it stayed inside the feet. The
+  processing workflow downloads the model (a fixed version, checked against its fingerprint)
+  into `processing/models/`; without it, body position is left out.
 - **Players**: colour signatures of kit and build (head and hair, shirt, trousers), not
   faces. Lookalike bowlers are grouped; batters are split into stints. Names are suggested
   from earlier weeks and the coach confirms; confirmed tags teach the next session.
@@ -87,6 +92,8 @@ clip, so a 200-ball session takes roughly 5 minutes on GitHub's free machines.
 
 ```
 pip install -r processing/requirements.txt          # plus ffmpeg
+# optional, for body position: the pose model the workflow uses
+mkdir -p processing/models && curl -L -o processing/models/pose_landmarker_full.task https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task
 cd processing
 python -m nets process <session folder> [--library players.json]
 python -m nets learn <session folder> --library players.json --tags tags.json
