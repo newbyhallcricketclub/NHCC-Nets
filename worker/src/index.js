@@ -284,7 +284,7 @@ async function saveTags(req, env, sid, me) {
         idx.clips.push({ session: sid, clip: c.id, role, net: sess.net || '', date: sess.date || '',
           recorded_at: c.recorded_at, view: c.view, poster: c.poster,
           ball: c.ball && c.ball.ok ? { speed_mph: c.ball.speed_mph, speed_kmh: c.ball.speed_kmh, bounce: c.ball.bounce,
-            full_toss: c.ball.full_toss } : null, pitch_m: results.pitch_m });
+            full_toss: c.ball.full_toss, release: c.ball.release, path3d: c.ball.path3d || null } : null, pitch_m: results.pitch_m });
       }
     }
     await putJSON(env, key, idx);

@@ -102,7 +102,8 @@ assert.equal(r.status, 401);
 r = await call('GET', '/internal/pending', { headers: { 'X-Nets-Key': internalKey() } });
 assert((await call('GET', '//internal/pending', { headers: { 'X-Nets-Key': internalKey() } })).status === 200, 'doubled slash still reaches processing');
 assert.deepEqual(r.data.process, [sid]);
-const ball = { ok: true, speed_mph: 52.3, speed_kmh: 84.2, bounce: { d: 14, x: 0.1, from_batter_stumps: 6.1 }, full_toss: false };
+const ball = { ok: true, speed_mph: 52.3, speed_kmh: 84.2, bounce: { d: 14, x: 0.1, from_batter_stumps: 6.1 }, full_toss: false,
+  release: { d: 1.4, height: 2.0, x: -0.3 }, path3d: { dt: 0.01, pts: [[-0.3, 2, 1.4], [0, 1, 8], [0.1, 0, 14], [0.1, 0.4, 20]], bounce: 2, seen: 3 } };
 const results = { session: { id: sid, net: 'Net 1', date: '2027-02-21' }, pitch_m: 20.12, clips: [
   { id: 'c001', status: 'delivery', hidden: false, ball, view: 'view/c001.mp4', poster: 'img/c001.jpg', recorded_at: '2027-02-21T18:31:00Z' },
   { id: 'c002', status: 'ball_not_tracked', hidden: true, view: 'view/c002.mp4', poster: 'img/c002.jpg', recorded_at: '2027-02-21T18:32:00Z' },
@@ -145,6 +146,8 @@ let pc = await mine(parent);
 assert.deepEqual(pc.clips.map(c => `${c.clip}:${c.role}:${c.player_name}`).sort(), ['c001:bowler:Jo Junior', 'c003:batter:Sam Junior']);
 let ac = await mine(adult);
 assert.deepEqual(ac.clips.map(c => c.clip), ['c001'], 'the adult sees c001 as batter, with the junior bowling');
+assert.equal(ac.clips[0].ball.path3d.pts.length, 4, 'the 3D path reaches the player');
+assert.equal(ac.clips[0].ball.release.height, 2.0, 'and the release point');
 const cc = await mine(coach);
 assert.equal(cc.clips.length, 0);
 u = new URL(pc.clips[0].view_url);

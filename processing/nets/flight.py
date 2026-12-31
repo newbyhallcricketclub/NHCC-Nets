@@ -44,6 +44,90 @@ def _to_ground(p, max_t=3.0):
     return X, D, t, math.sqrt(vx * vx + vy * vy + vd * vd)
 
 
+def _state_at_ground(p, max_t=3.0):
+    """The full state (position and velocity) where the flight first meets the ground."""
+    X, Y, D, vx, vy, vd = p
+    t = 0.0
+    h = 0.001
+    while Y > 0 and t < max_t:
+        sp = math.sqrt(vx * vx + vy * vy + vd * vd)
+        ax, ay, ad = -KD * sp * vx, -KD * sp * vy - G, -KD * sp * vd
+        X += vx * h; Y += vy * h; D += vd * h
+        vx += ax * h; vy += ay * h; vd += ad * h
+        t += h
+    return (X, 0.0, D, vx, vy, vd), t
+
+
+def _advance(state, dt):
+    """Move a full state (position and velocity) on by dt under gravity and drag
+    (dt can be negative, to run the flight backwards)."""
+    X, Y, D, vx, vy, vd = state
+    sgn = 1.0 if dt >= 0 else -1.0
+    left = abs(dt)
+    while left > 1e-9:
+        h = sgn * min(DT, left)
+        left -= abs(h)
+        sp = math.sqrt(vx * vx + vy * vy + vd * vd)
+        ax, ay, ad = -KD * sp * vx, -KD * sp * vy - G, -KD * sp * vd
+        X += vx * h + 0.5 * ax * h * h
+        Y += vy * h + 0.5 * ay * h * h
+        D += vd * h + 0.5 * ad * h * h
+        vx += ax * h; vy += ay * h; vd += ad * h
+    return (X, Y, D, vx, vy, vd)
+
+
+def flight_path(cam, p, tb, post, post_t, step=0.01):
+    """Points along the flight for the 3D view: the fitted flight from the first sighting to
+    the bounce, then off the pitch to the batter's stumps. The bit after the bounce is fitted
+    to the first sightings after it (before the batter can get bat on it), with sensible
+    bounce physics to fall back on; beyond the last of those it's an estimate.
+    Returns {"dt", "pts": [[x, height, d], ...], "from": first seen, "bounce": index, "seen": last seen}.
+    Points before "from" and after "seen" are estimates."""
+    # before the first sighting (the bowler's body often hides the ball): run the same flight
+    # backwards to the hand, which is about at the popping crease
+    back = []
+    state = tuple(float(v) for v in p)
+    t = 0.0
+    while state[2] > 1.3 and t > -0.4:
+        state = _advance(state, -step); t -= step
+        if state[1] > 3.2:
+            break
+        back.append(state[:3])
+    back.reverse()
+    pre_t = list(np.arange(0.0, tb, step)) + [tb]
+    pts = back + [tuple(q) for q in _fly(p, pre_t)]
+    sb, _ = _state_at_ground(p)
+    bx, _, bd, vxb, vyb, vdb = sb
+    # off the pitch: horizontal speed drops a little, the ball comes up at about half the speed it went down
+    prior = np.array([vxb, 0.5 * abs(vyb), 0.88 * vdb])
+    q = prior
+    use = [(t - tb, uv) for t, uv in zip(post_t, post) if 0 < t - tb < 0.12]
+    if len(use) >= 3:
+        tt = np.array([u[0] for u in use]); obs = np.array([u[1] for u in use])
+        def res(v):
+            xyz = _fly((bx, 0.0, bd, v[0], v[1], v[2]), tt)
+            u, w = cam.project(xyz[:, 0], xyz[:, 1], xyz[:, 2])
+            r = np.concatenate([u - obs[:, 0], w - obs[:, 1]]) / 2.0
+            pr = (v - prior) / np.array([1.5, max(0.25 * abs(vyb), 0.5), max(0.15 * abs(vdb), 1.0)])
+            return np.concatenate([r, pr])
+        q = least_squares(res, prior, loss="soft_l1", f_scale=2.0, max_nfev=200).x
+    seen_t = max([u[0] for u in use], default=0.0)
+    bounce_i = len(pts) - 1
+    state = (bx, 0.0, bd, float(q[0]), float(q[1]), float(q[2]))
+    t = 0.0
+    seen_i = bounce_i
+    while t < 0.8:
+        state = _advance(state, step)
+        t += step
+        if state[1] < 0 or state[2] > cam.pitch + 0.3:
+            break
+        pts.append(state[:3])
+        if t <= seen_t + 1e-9:
+            seen_i = len(pts) - 1
+    return {"dt": step, "pts": [[round(float(a), 3) for a in q3] for q3 in pts],
+            "from": len(back), "bounce": bounce_i, "seen": seen_i}
+
+
 def cut_at_bounce(path):
     """Keep sightings up to the bounce: the image y peaks, then turns back up."""
     ys = [p[2] for p in path]
@@ -93,6 +177,13 @@ def fit(cam, path, ts):
     ok = (15 / 2.237 < speed < 100 / 2.237 and 2.0 < bd < cam.pitch + 1.5
           and 0.6 < p[1] < 3.2 and rms < 6.0)
     bu, bv = cam.project(bx, 0.0, bd)
+    # the flight as points, for the 3D view
+    post = path[len(pre):] if saw_bounce else []
+    t0 = ts[fr[0]]
+    try:
+        path3d = flight_path(cam, p, tb, [(q[1], q[2]) for q in post], [ts[q[0]] - t0 for q in post])
+    except Exception:
+        path3d = None
     return {
         "ok": bool(ok),
         "speed_mph": round(speed * 2.23694, 1),
@@ -107,4 +198,5 @@ def fit(cam, path, ts):
         "fit_rms_px": round(rms, 2),
         "points": len(pre),
         "first_frame": fr[0],
+        "path3d": path3d,
     }

@@ -109,6 +109,47 @@ def test_measured_distance_shrugs_off_far_tap_slips():
     assert abs(cam.Z0 - 4.0) < 0.03 and abs(cam.f - 1050) / 1050 < 0.01, cam
 
 
+
+def test_flight_path_for_3d_view():
+    """The stored path runs from the first sighting to the bounce on the pitch, then up off
+    the pitch to the batter's stumps, using the sightings after the bounce."""
+    from nets.flight import _state_at_ground, _advance
+    cam = Camera.from_taps(TAPS, 720, 1280)
+    fps = 60.0
+    path, ts, p = make_path(cam, 75 / 2.23694, length_from_batter=6.0, fps=fps, noise=0.5)
+    n = len(path) - 5
+    path = path[:n]
+    # a real bounce: off the pitch at half the downward speed, a little slower along it
+    sb, tb = _state_at_ground(p)
+    state = (sb[0], 0.0, sb[2], sb[3], 0.5 * abs(sb[4]), 0.88 * sb[5])
+    t = tb
+    k = n
+    while k / fps <= tb:      # first sighting after the bounce
+        k += 1
+    while True:
+        nt = k / fps
+        state = _advance(state, nt - t); t = nt
+        if state[2] > cam.pitch - 0.5 or state[1] < 0:
+            break
+        u, v = cam.project(state[0], state[1], state[2])
+        path.append((k, float(u), float(v), 10)); k += 1
+    ts = [i / fps for i in range(path[-1][0] + 1)]
+    r = fit(cam, path[2:], ts)
+    assert r and r["ok"], r
+    f3 = r["path3d"]
+    pts, b, seen = f3["pts"], f3["bounce"], f3["seen"]
+    assert abs(pts[b][1]) < 0.02, f"bounce on the ground: {pts[b]}"
+    assert abs(pts[b][2] - (cam.pitch - 6.0)) < 0.6, f"bounce where it pitched: {pts[b]}"
+    assert all(q[1] >= -0.01 for q in pts), "never below the pitch"
+    assert all(pts[i + 1][2] > pts[i][2] for i in range(len(pts) - 1)), "always heading down the pitch"
+    assert seen > b, "sightings after the bounce were used"
+    assert pts[0][2] < 1.4 + 0.2, f"starts at the hand, even if first seen later: {pts[0]}"
+    assert f3["from"] >= 0 and pts[f3["from"]][2] >= pts[0][2]
+    assert pts[-1][2] > cam.pitch - 0.6, f"carries on to the batter's stumps: {pts[-1]}"
+    peak = max(q[1] for q in pts[b:])
+    assert 0.15 < peak < 1.5, f"comes up off the pitch to a sensible height: {peak}"
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):
