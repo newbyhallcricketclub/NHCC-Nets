@@ -1,4 +1,4 @@
-# Setting up NHCC Nets
+# Setting up Phoenix Eye
 
 One-off steps to switch on uploads, sign-ups and processing. Everything here is free at
 the club's size. Secrets go straight into GitHub's secrets screen, never into this

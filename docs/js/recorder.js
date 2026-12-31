@@ -650,7 +650,7 @@ function stills(s) {
 
 async function shareFiles(files) {
   if (navigator.canShare && navigator.canShare({ files })) {
-    await navigator.share({ files, title: 'NHCC nets clips' });
+    await navigator.share({ files, title: 'Phoenix Eye clips' });
   } else {
     for (const f of files) {   // desktop fallback: download each
       const a = document.createElement('a');
