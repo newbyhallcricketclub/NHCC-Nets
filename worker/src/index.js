@@ -301,6 +301,7 @@ async function saveTags(req, env, sid, me) {
         idx.clips.push({ session: sid, clip: c.id, role, net: sess.net || '', date: sess.date || '',
           recorded_at: c.recorded_at, view: c.view, poster: c.poster,
           closeup: c.closeup || null, closeup_poster: c.closeup_poster || null, stance: c.stance || null, fps: c.fps || null,
+          pose: c.pose || null, pose_img: c.pose_img || null,
           other: other && other !== pid ? other : null,
           ball: c.ball && c.ball.ok ? { speed_mph: c.ball.speed_mph, speed_kmh: c.ball.speed_kmh, bounce: c.ball.bounce,
             full_toss: c.ball.full_toss, release: c.ball.release, path3d: c.ball.path3d || null,
@@ -326,7 +327,7 @@ async function myClips(env, me, url) {
         other_name: e.other && byId.has(e.other) ? byId.get(e.other).name : null,
         other_bats: e.other && byId.has(e.other) ? (byId.get(e.other).bats || null) : null,
         view_url: await link(e.view), poster_url: await link(e.poster),
-        closeup_url: await link(e.closeup), closeup_poster_url: await link(e.closeup_poster) });
+        closeup_url: await link(e.closeup), closeup_poster_url: await link(e.closeup_poster), pose_img_url: await link(e.pose_img) });
     }
   }
   out.sort((a, b) => (b.recorded_at || '').localeCompare(a.recorded_at || ''));
@@ -400,7 +401,7 @@ async function clearUntagged(env, { maxSessions = 3, nowMs = Date.now() } = {}) 
       if (t.bowler || t.batter || c.deleted) continue;
       for (const k of [c.file, c.view && 'out/' + c.view, c.poster && 'out/' + c.poster,
         c.thumb_bowler && 'out/' + c.thumb_bowler, c.thumb_batter && 'out/' + c.thumb_batter,
-        c.closeup && 'out/' + c.closeup, c.closeup_poster && 'out/' + c.closeup_poster]) if (k) keys.push(base + k);
+        c.closeup && 'out/' + c.closeup, c.closeup_poster && 'out/' + c.closeup_poster, c.pose_img && 'out/' + c.pose_img]) if (k) keys.push(base + k);
       c.deleted = true;
       n++;
     }

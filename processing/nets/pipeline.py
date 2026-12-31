@@ -28,6 +28,7 @@ from .video import read_clip, fps_of
 from .scene import Scene
 from .ball import track_ball
 from .flight import fit
+from . import pose
 from .people import bowler_signature, batter_signature, batter_box
 from . import grouping
 
@@ -194,6 +195,16 @@ def process_clip(args):
                                                             (480, int(480 * (y1 - y0) / (x1 - x0)) // 2 * 2), interpolation=cv2.INTER_CUBIC))
         result["closeup"] = f"view/{cid}_bat.mp4"
         result["closeup_poster"] = f"img/{cid}_bat.jpg"
+        # body position, from the pose model, when the ball was tracked to the batter
+        try:
+            body = pose.measure(cam, frames, ts, res, box) if (res and res["ok"]) else None
+        except Exception:
+            body = None
+        if body:
+            i, pts = body.pop("_draw")
+            _save_jpg(out / "img" / f"{cid}_pose.jpg", pose.draw(frames[i], pts, cam, body, box))
+            result["pose"] = body
+            result["pose_img"] = f"img/{cid}_pose.jpg"
     x0, y0, x1, y1 = batter_box(cam, W, H)
     if x1 - x0 > 10 and y1 - y0 > 10:
         crop = frames[min(upto, len(frames) - 1)][y0:y1, x0:x1]

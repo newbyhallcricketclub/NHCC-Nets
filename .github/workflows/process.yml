@@ -43,6 +43,17 @@ jobs:
         run: |
           which ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
           pip install -r processing/requirements.txt
+      - name: Body-pose model
+        if: steps.check.outputs.go == 'yes'
+        # Google's MediaPipe pose model, a fixed version checked against its fingerprint.
+        # If it can't be fetched, processing carries on without body position.
+        continue-on-error: true
+        run: |
+          mkdir -p processing/models
+          curl -sSL --fail --retry 3 -o processing/models/pose_landmarker_full.task \
+            https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task
+          echo "5134a3aad27a58b93da0088d431f366da362b44e3ccfbe3462b3827a839011b1  processing/models/pose_landmarker_full.task" | sha256sum -c - \
+            || (rm -f processing/models/pose_landmarker_full.task; exit 1)
       - name: Process
         if: steps.check.outputs.go == 'yes'
         working-directory: processing
