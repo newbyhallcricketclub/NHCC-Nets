@@ -1,8 +1,8 @@
 // Keeps the app's own pages available offline (handy in a sports hall with poor signal).
 // Clips and results are never cached here.
-const CACHE = 'nhcc-nets-v9';
+const CACHE = 'nhcc-nets-v10';
 const SHELL = ['./', 'index.html', 'record.html', 'tag.html', 'clips.html', 'css/app.css',
-  'js/recorder.js', 'js/trigger.js', 'js/camera.js', 'js/stumps.js', 'js/stumps-worker.js', 'js/store.js', 'js/config.js', 'js/data.js', 'js/tag.js', 'js/clips.js', 'js/view3d.js',
+  'js/recorder.js', 'js/trigger.js', 'js/camera.js', 'js/stumps.js', 'js/stumps-worker.js', 'js/store.js', 'js/config.js', 'js/data.js', 'js/tag.js', 'js/clips.js', 'js/view3d.js', 'js/lengths.js',
   'js/auth.js', 'js/signup.js', 'signup.html', 'privacy.html', 'help.html',
   'fonts/anton.woff', 'fonts/fira-sans-regular.woff', 'fonts/fira-sans-medium.woff', 'fonts/fira-sans-bold.woff',
   'manifest.webmanifest', 'icons/icon-192.png'];

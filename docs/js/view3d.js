@@ -5,6 +5,8 @@
 // open3D(ball, { pitchM, title }) shows it full screen. ball.path3d is the fitted flight
 // from processing; older clips without it get an approximate path from release, bounce and speed.
 
+import { LENGTH_ZONES, zoneFor } from './lengths.js';
+
 const STUMP_H = 0.711, STUMP_X = 0.097, STUMP_W = 0.036, BALL_R = 0.036;
 const NEAR = 0.15;
 
@@ -93,15 +95,36 @@ function drawScene(g, W, H, view, flight, L, progress) {
   const sky = g.createLinearGradient(0, 0, 0, H); sky.addColorStop(0, '#0a1a38'); sky.addColorStop(1, '#16335f');
   g.fillStyle = sky; g.fillRect(0, 0, W, H);
   poly([[-60, 0, -40], [60, 0, -40], [60, 0, L + 40], [-60, 0, L + 40]], '#1b4d33');
-  // the pitch, its good-length band and creases
+  // the pitch, its length patches and creases; the patch the ball pitched in lights up as it lands
   poly([[-1.6, 0, -3], [1.6, 0, -3], [1.6, 0, L + 3], [-1.6, 0, L + 3]], '#2e8a57');
-  poly([[-1.6, 0, L - 8], [1.6, 0, L - 8], [1.6, 0, L - 5], [-1.6, 0, L - 5]], 'rgba(255,255,255,.08)');
+  const landed = flight && Math.floor(progress * (flight.pts.length - 1)) >= flight.bounce;
+  const hit = flight && landed ? zoneFor(L - flight.pts[flight.bounce][2]) : null;
+  for (const z of LENGTH_ZONES) {
+    const on = z === hit;
+    poly([[-1.6, 0, L - z.to], [1.6, 0, L - z.to], [1.6, 0, L - z.from], [-1.6, 0, L - z.from]],
+      `rgba(${z.rgb},${on ? 0.5 : 0.16})`, on ? '#ffffff' : null, on ? 2 : 0);
+  }
   const cw = Math.max(1, Math.min(3, cam.F / 400));
   for (const d of [0, L]) line([-1.32, 0, d], [1.32, 0, d], '#ffffffdd', cw);
   for (const d of [1.22, L - 1.22]) line([-1.6, 0, d], [1.6, 0, d], '#ffffffdd', cw);
   for (const x of [-1.32, 1.32]) { line([x, 0, -1.22], [x, 0, 1.22], '#ffffffaa', cw); line([x, 0, L - 1.22], [x, 0, L + 1.22], '#ffffffaa', cw); }
   // stump-to-stump strip
   poly([[-0.1143, 0, 0], [0.1143, 0, 0], [0.1143, 0, L], [-0.1143, 0, L]], 'rgba(79,132,255,.28)');
+  // the patches' names beside the pitch
+  g.textAlign = 'center';
+  for (const z of LENGTH_ZONES) {
+    const c = C([2.05, 0, L - (z.from + z.to) / 2]);
+    if (c[2] <= NEAR) continue;
+    const sp = cam.toScreen(c);
+    if (sp[0] < -40 || sp[0] > W + 40 || sp[1] < 0 || sp[1] > H) continue;
+    const on = z === hit;
+    // only label patches big enough on screen to read (always the one it pitched in)
+    const e0 = C([1.6, 0, L - z.from]), e1 = C([1.6, 0, L - z.to]);
+    if (!on && (e0[2] <= NEAR || e1[2] <= NEAR || Math.hypot(...[0, 1].map(k => cam.toScreen(e0)[k] - cam.toScreen(e1)[k])) < 18)) continue;
+    g.font = `${on ? 700 : 500} ${on ? 14 : 12}px "Fira Sans", system-ui, sans-serif`;
+    g.fillStyle = on ? '#ffffff' : 'rgba(255,255,255,.62)';
+    g.fillText(z.name, sp[0], sp[1] + 4);
+  }
   // which end is which, so you can tell after turning it round
   g.font = '500 12px "Fira Sans", system-ui, sans-serif'; g.textAlign = 'center'; g.fillStyle = '#ffffffb3';
   for (const [d, text] of [[-2.2, 'Bowler’s end'], [L + 2.2, 'Batter’s end']]) {
