@@ -4,6 +4,7 @@ import { CLIP_SECONDS, PITCH_OPTIONS } from './config.js';
 import { api, me, loginForm } from './auth.js';
 import { cameraFromTaps, drawPitch } from './camera.js';
 import { findStumps } from './stumps.js';
+import { RollingPlan, LaunchDetector, MACHINE } from './machine.js';
 
 const $ = id => document.getElementById(id);
 const POINTS = [
@@ -26,6 +27,9 @@ let currentCalib = 0;       // 0 = the first calibration, 1.. = after each Recal
 let recalibrating = false, loopId = 0;
 let marks = {};             // where each mark came from: 'found' (detected) or 'tapped'
 let still = null, lastFind = null, finding = false, findGen = 0, findTimer = 0;
+// bowling machine sessions: where the ball comes out, and the rolling clips
+let machinePt = null, plan = null, detector = null, slots = new Map();
+const isMachine = () => !!session && session.bowling === 'machine';
 const small = document.createElement('canvas');
 const sctx = small.getContext('2d', { willReadFrequently: true });
 
@@ -37,6 +41,20 @@ for (const y of PITCH_OPTIONS) {
 }
 $('start').onclick = startCamera;
 listSessions();
+
+let bowling = new URLSearchParams(location.search).get('machine') ? 'machine' : 'bowlers';
+function showBowling() {
+  for (const [id, v] of [['bowlBowlers', 'bowlers'], ['bowlMachine', 'machine']]) {
+    $(id).classList.toggle('on', bowling === v); $(id).setAttribute('aria-pressed', bowling === v);
+  }
+  $('cliprow').classList.toggle('hidden', bowling === 'machine');
+  $('setupNote').classList.toggle('hidden', bowling === 'machine');
+  $('machineNote').classList.toggle('hidden', bowling !== 'machine');
+  $('startTitle').textContent = bowling === 'machine' ? 'Bowling machine session' : 'New session';
+}
+$('bowlBowlers').onclick = () => { bowling = 'bowlers'; showBowling(); };
+$('bowlMachine').onclick = () => { bowling = 'machine'; showBowling(); };
+showBowling();
 
 async function listSessions() {
   const all = (await store.sessions()).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
@@ -79,8 +97,10 @@ async function startCamera() {
   session = {
     id: `${now.toISOString().slice(0, 16).replace(/[-:T]/g, '')}-${net.toLowerCase().replace(/[^a-z0-9]+/g, '')}`,
     date: now.toISOString().slice(0, 10), net, pitch_yards: Number($('pitch').value),
-    createdAt: now.toISOString(), clip_seconds: clipSeconds,
+    createdAt: now.toISOString(), clip_seconds: bowling === 'machine' ? MACHINE.length : clipSeconds, bowling,
   };
+  // a machine session gets a random ending, so two people's solo nets can't clash
+  if (bowling === 'machine') session.id += '-m' + Math.random().toString(36).slice(2, 6);
   await store.persist();
   $('setup').classList.add('hidden');
   $('camera').classList.remove('hidden');
@@ -116,6 +136,7 @@ function beginCalibration(recal) {
   mode = 'calibrate';
   recalibrating = recal;
   taps = {}; calCam = null; marks = {}; lastFind = null; still = null;
+  machinePt = recal && session.calibration ? (lastMachinePt() || null) : null;
   $('find').classList.remove('hidden');
   setTimeout(autoFind, recal ? 300 : 900);   // let the camera settle its exposure first
   $('calbtns').classList.remove('hidden');
@@ -126,6 +147,11 @@ function beginCalibration(recal) {
   const d = $('dist');
   if (!d.value) d.value = localStorage.getItem('nets-distance') || '';
   updateCal();
+}
+
+function lastMachinePt() {
+  const r = (session.recal || [])[(session.recal || []).length - 1];
+  return (r && r.calibration.machine) || (session.calibration && session.calibration.machine) || null;
 }
 
 function calPrompt() {
@@ -139,6 +165,8 @@ function calPrompt() {
   if (nxt) return (Object.keys(taps).length ? '' : 'Clear the net. Line the stumps up roughly in the boxes, then: ') + nxt[1];
   if (!(Number($('dist').value) >= 0.5)) return 'Now measure from the near middle stump to the spot under the phone, and enter it below.';
   if (!calCam) return "Those taps and that distance don't fit together. Check the distance, or Undo and tap again.";
+  if (isMachine() && !machinePt) return 'The stumps look right. Now tap where the ball comes out of the machine.';
+  if (isMachine()) return 'Ready. Tap near the ring to move it, or tap Start recording.';
   return (found ? 'Found the stumps. ' : '') + 'Check the drawn stumps sit on the real ones' + (found ? ': tap near a mark to move it.' : ' (if not, check the distance or tap again).');
 }
 
@@ -146,7 +174,7 @@ function updateCal() {
   const v = $('video'), dist = Number($('dist').value);
   calCam = nextPoint() ? null : cameraFromTaps(taps, v.videoWidth, v.videoHeight, session.pitch_yards, dist);
   $('dist').classList.toggle('need', !nextPoint() && !(dist >= 0.5));
-  $('caldone').disabled = !calCam;
+  $('caldone').disabled = !calCam || (isMachine() && !machinePt);
   setMsg(calPrompt());
   drawOverlay();
 }
@@ -167,7 +195,15 @@ function drawOverlay() {
   if (mode === 'record') { if (liveCam) drawPitch(g, liveCam, toScreen, 0.35); return; }
   if (mode !== 'calibrate') return;
   if (calCam) drawPitch(g, calCam, toScreen, 1);
-  else {
+  if (calCam && machinePt) {
+    const [x, y] = toScreen(machinePt[0] * v.videoWidth, machinePt[1] * v.videoHeight);
+    g.save(); g.lineWidth = 3; g.strokeStyle = '#ffcc00';
+    g.beginPath(); g.arc(x, y, 16, 0, Math.PI * 2); g.stroke();
+    g.fillStyle = '#ffcc00'; g.font = '600 13px system-ui, sans-serif'; g.textAlign = 'center';
+    g.fillText('ball comes out here', x, y - 24);
+    g.restore();
+  }
+  if (!calCam) {
     // framing guide until the check can be drawn
     g.save(); g.setLineDash([8, 6]); g.lineWidth = 2; g.strokeStyle = '#ffffffaa'; g.fillStyle = '#ffffffcc';
     g.font = '600 13px system-ui, sans-serif'; g.textAlign = 'center';
@@ -214,6 +250,11 @@ function placeTap(cx, cy) {
     const d = Math.hypot((taps[k][0] - x) * vr.w, (taps[k][1] - y) * vr.h);
     if (d < bestD) { bestD = d; key = k; }
   }
+  // once the stumps are in, a tap away from them places the machine's ring (or moves it)
+  if (isMachine() && calCam) {
+    const dM = machinePt ? Math.hypot((machinePt[0] - x) * vr.w, (machinePt[1] - y) * vr.h) : Infinity;
+    if (!key || dM < bestD) { machinePt = [Number(x.toFixed(4)), Number(y.toFixed(4))]; updateCal(); return; }
+  }
   if (!key) { const nxt = nextPoint(); if (!nxt) return; key = nxt[0]; }
   taps[key] = [Number(x.toFixed(4)), Number(y.toFixed(4))];
   marks[key] = 'tapped';
@@ -229,6 +270,7 @@ ov.addEventListener('pointerup', e => {
   placeTap(e.clientX, e.clientY);
 });
 $('undo').onclick = () => {
+  if (machinePt) { machinePt = null; updateCal(); return; }
   const done = POINTS.filter(([k]) => taps[k]);
   if (done.length) { const k = done[done.length - 1][0]; delete taps[k]; delete marks[k]; }
   updateCal();
@@ -309,6 +351,7 @@ $('caldone').onclick = async () => {
   if (!calCam) return;
   findGen++;
   const calibration = { ...taps, camera_distance_m: Number($('dist').value), marks: { ...marks } };
+  if (isMachine()) calibration.machine = machinePt;
   if (lastFind) calibration.found = { near: Math.round(lastFind.near.score), far: Math.round(lastFind.far.score), far_sure: lastFind.far.ok };
   // a still of the empty net helps pick out the batter later
   const v = $('video'), c = document.createElement('canvas');
@@ -328,7 +371,8 @@ $('caldone').onclick = async () => {
   startRecording();
 };
 $('calcancel').onclick = () => { findGen++; finding = false; taps = {}; calCam = null; startRecording(); };
-$('recal').onclick = () => {
+$('recal').onclick = async () => {
+  if (isMachine()) { loopOn = false; await stopAllSlots(); beginCalibration(true); return; }
   if (rec) { setMsg('Recording a ball: tap Recalibrate again once it has finished.'); return; }
   loopOn = false;
   beginCalibration(true);
@@ -348,11 +392,18 @@ function startRecording() {
   $('recbtns').classList.remove('hidden');
   $('count').classList.remove('hidden');
   if (pickMime() === null) { setMsg("This browser can't record video. Try Safari on iPhone/iPad or Chrome on Android."); return; }
-  trigger = new BowlerTrigger({
-    onStart: () => beginClip(),
-    onConfirm: () => {},
-    onAbort: () => abortClip(),
-  });
+  if (isMachine()) {
+    const cal = currentCalib ? session.recal[currentCalib - 1].calibration : session.calibration;
+    plan = new RollingPlan({ single: plan ? plan.single : false });
+    detector = new LaunchDetector({ mouth: cal.machine, toward: cal.far_base });
+    trigger = null;
+  } else {
+    trigger = new BowlerTrigger({
+      onStart: () => beginClip(),
+      onConfirm: () => {},
+      onAbort: () => abortClip(),
+    });
+  }
 
   setStatus();
   loopOn = true;
@@ -362,6 +413,12 @@ function startRecording() {
 
 function setStatus() {
   const d = $('dot');
+  if (isMachine()) {
+    d.className = 'status-dot ' + (slots.size ? 'rec' : 'armed');
+    setMsg(plan && plan.single ? 'Watching for balls from the machine (one clip at a time on this phone)' : 'Watching for balls from the machine');
+    $('count').textContent = clipCount;
+    return;
+  }
   d.className = 'status-dot ' + (rec ? 'rec' : 'armed');
   setMsg(rec ? 'Recording this ball…' : 'Watching for the next bowler');
   $('count').textContent = clipCount;
@@ -378,17 +435,90 @@ function frameLoop(id) {
   if (tNow - lastFed < 30) { again(10); return; }
   lastFed = tNow;
   const portrait = v.videoHeight >= v.videoWidth;
-  const w = portrait ? 72 : 128, h = portrait ? 128 : 72;
+  // a ball is a few pixels across, so a machine session looks at a bigger picture
+  const k = isMachine() ? 2 : 1;
+  const w = (portrait ? 72 : 128) * k, h = (portrait ? 128 : 72) * k;
   if (small.width !== w) { small.width = w; small.height = h; }
   if (v.readyState >= 2 && document.visibilityState === 'visible') {
     sctx.drawImage(v, 0, 0, w, h);
     const d = sctx.getImageData(0, 0, w, h).data;
     const gray = new Uint8Array(w * h);
     for (let i = 0, j = 0; i < gray.length; i++, j += 4) gray[i] = (d[j] * 77 + d[j + 1] * 150 + d[j + 2] * 29) >> 8;
-    trigger.feed(gray, w, h, performance.now() / 1000);
-    $("meter").style.width = `${Math.min(100, trigger.last.b * 800)}%`;
+    const t = performance.now() / 1000;
+    if (isMachine()) {
+      const L = detector.feed(gray, w, h, t);
+      if (L != null) plan.launch(L);
+      $("meter").style.width = `${Math.min(100, detector.last * 900)}%`;
+    } else {
+      trigger.feed(gray, w, h, t);
+      $("meter").style.width = `${Math.min(100, trigger.last.b * 800)}%`;
+    }
   }
+  if (isMachine()) machineTick(performance.now() / 1000);
   again(40);
+}
+
+// ---- bowling machine: overlapping clips, keep the ones a ball left the machine in ----
+function newRecorder(bps) {
+  const mime = pickMime();
+  try { return new MediaRecorder(stream, { ...(mime ? { mimeType: mime } : {}), videoBitsPerSecond: bps }); }
+  catch (e) { return new MediaRecorder(stream); }
+}
+function machineTick(t) {
+  if (!plan) return;
+  if (plan.wantsStart(t)) startSlot(t);
+  for (const s of plan.due(t)) stopSlot(s.id);
+}
+function startSlot(t) {
+  const id = plan.open(t);
+  const slot = { id, chunks: [], wall: Date.now(), r: null };
+  slot.finished = new Promise(res => { slot.resolve = res; });
+  try {
+    slot.r = newRecorder(6_000_000);
+    slot.r.ondataavailable = e => { if (e.data && e.data.size) slot.chunks.push(e.data); };
+    slot.r.onstart = () => { plan.started(id, performance.now() / 1000); slot.wall = Date.now(); };
+    slot.r.onerror = () => fallBackToSingle(id);
+    slot.r.onstop = () => finishSlot(slot);
+    slot.r.start();
+    slots.set(id, slot);
+  } catch (e) {
+    plan.close(id);
+    fallBackToSingle(id);
+  }
+  setStatus();
+}
+// some phones can only record one clip at a time: drop the recording that failed and carry
+// on with clips back to back
+function fallBackToSingle(id) {
+  stopSlot(id);
+  if (!plan || plan.single) return;
+  plan.single = true;
+  setStatus();
+}
+// stop a recording; it's saved (or thrown away) once the recorder hands over the last of it
+function stopSlot(id) {
+  const s = slots.get(id);
+  if (!s || s.stopping) return;
+  s.stopping = true;
+  if (s.r && s.r.state !== 'inactive') { try { s.r.stop(); return; } catch { /* fall through */ } }
+  finishSlot(s);
+}
+async function finishSlot(slot) {
+  if (slot.done) return;
+  slot.done = true;
+  slots.delete(slot.id);
+  const verdict = plan ? plan.close(slot.id) : null;
+  if (verdict && verdict.keep && slot.chunks.length) {
+    const type = (slot.r && slot.r.mimeType) || slot.chunks[0].type || 'video/mp4';
+    await keepClip(new Blob(slot.chunks, { type }), type, slot.wall, (Date.now() - slot.wall) / 1000, { launch_at: verdict.launch_at });
+  }
+  setStatus();
+  slot.resolve();
+}
+async function stopAllSlots() {
+  const all = [...slots.values()];
+  for (const s of all) stopSlot(s.id);
+  await Promise.race([Promise.all(all.map(s => s.finished)), new Promise(r => setTimeout(r, 4000))]);
 }
 
 function beginClip() {
@@ -422,21 +552,27 @@ async function saveClip() {
   // nothing kept for a false start, or a scrap cut off by ending the session
   if (recAbort || !recChunks.length || Date.now() - recStart < 1200) { setStatus(); return; }
   const type = r.mimeType || recChunks[0].type || 'video/mp4';
-  const blob = new Blob(recChunks, { type });
+  await keepClip(new Blob(recChunks, { type }), type, recStart, (Date.now() - recStart) / 1000);
+  setStatus();
+}
+
+async function keepClip(blob, type, startedAt, seconds, extra = {}) {
   clipCount += 1;
   const id = `c${String(clipCount).padStart(3, '0')}`;
   lastClipId = id;
   await store.putClip({
     id: `${session.id}/${id}`, clipId: id, sessionId: session.id, blob, size: blob.size, mime: type,
-    ext: type.includes('mp4') ? 'mp4' : 'webm', recordedAt: new Date(recStart).toISOString(),
-    seconds: (Date.now() - recStart) / 1000, uploaded: false, calib: currentCalib,
+    ext: type.includes('mp4') ? 'mp4' : 'webm', recordedAt: new Date(startedAt).toISOString(),
+    seconds, uploaded: false, calib: currentCalib, ...extra,
   });
   session.clipCount = clipCount;
   await store.putSession(session);
-  setStatus();
 }
 
-$('manual').onclick = () => { if (!rec) { trigger.forceRecording(performance.now() / 1000); beginClip(); } };
+$('manual').onclick = () => {
+  if (isMachine()) { if (plan) plan.launch(performance.now() / 1000 - 0.5); setMsg('Keeping this one.'); return; }
+  if (!rec) { trigger.forceRecording(performance.now() / 1000); beginClip(); }
+};
 $('droplast').onclick = async () => {
   if (!lastClipId || !confirm('Delete the last clip?')) return;
   await store.deleteClip(`${session.id}/${lastClipId}`);
@@ -450,6 +586,7 @@ $('end').onclick = async () => {
   if (!confirm('End this session?')) return;
   loopOn = false;
   if (rec) { recAbort = false; clearTimeout(recTimer); rec.stop(); await new Promise(r => setTimeout(r, 400)); }
+  if (isMachine()) await stopAllSlots();
   stream && stream.getTracks().forEach(t => t.stop());
   stream = null;
   try { wakeLock && (await wakeLock.release()); } catch { }
@@ -478,6 +615,8 @@ async function openExport(id) {
     $('upload').disabled = !left;
   }
   $('shareProg').textContent = '';
+  $('upWho').classList.add('hidden'); $('upProg').textContent = '';
+  if (exSession.bowling === 'machine') $('exSub').textContent += ', bowling machine';
 }
 $('exBack').onclick = () => { $('export').classList.add('hidden'); $('setup').classList.remove('hidden'); listSessions(); };
 $('exDelete').onclick = async () => {
@@ -493,6 +632,7 @@ function sessionFile(s) {
   const { empty, recal, ...meta } = s;
   meta.clips = exClips.map(c => {
     const out = { id: c.clipId, file: `clips/${c.clipId}.${c.ext}`, recorded_at: c.recordedAt };
+    if (c.launch_at != null) out.launch_at = c.launch_at;
     const r = c.calib && recal && recal[c.calib - 1];
     if (r) { out.calibration = r.calibration; out.empty = r.empty ? stillName(c.calib) : null; }
     return out;
@@ -535,14 +675,42 @@ $('shareNext').onclick = async () => {
   } catch (e) { if (e.name !== 'AbortError') alert(e.message); }
 };
 
+// who batted in a machine session: one of your own players (named on every ball by
+// itself), or, for a coach, several batters for the coach to name as usual
+async function fillBatters() {
+  const m = await me();
+  const sel = $('upBatter'); sel.innerHTML = '';
+  const opt = (v, t) => { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.appendChild(o); };
+  if (m && m.role === 'coach') opt('', 'Several batters: a coach names them');
+  for (const p of (m && m.players) || []) opt(p.id, p.name);
+  if (exSession.solo && exSession.solo.player) sel.value = exSession.solo.player;
+  return m;
+}
+
 $('upload').onclick = async () => {
+  const machine = exSession.bowling === 'machine';
   let m = await me();
   if (!m) {
     $('upload').classList.add('hidden');
-    m = await loginForm($('upLogin'), { title: 'Coach log in', note: 'Uploading is for club coaches.' });
+    m = await loginForm($('upLogin'), machine
+      ? { title: 'Log in to upload', note: 'Use the email you signed up with.' }
+      : { title: 'Coach log in', note: 'Uploading is for club coaches.' });
     $('upload').classList.remove('hidden');
   }
-  if (m.role !== 'coach') { $('upProg').textContent = 'Only club coaches can upload. Ask the club to add your email.'; return; }
+  if (!machine && m.role !== 'coach') { $('upProg').textContent = 'Only club coaches can upload sessions with bowlers. Ask the club to add your email.'; return; }
+  if (machine) {
+    if ($('upWho').classList.contains('hidden')) {
+      await fillBatters();
+      if (!$('upBatter').options.length) { $('upProg').textContent = 'Your sign-up doesn’t cover any players yet. Sign up again with the same email to add yourself.'; return; }
+      $('upWho').classList.remove('hidden');
+      $('upProg').textContent = 'Check who was batting, then tap Upload clips again.';
+      return;
+    }
+    const who = $('upBatter').value;
+    if (who) exSession.solo = { player: who }; else delete exSession.solo;
+    if (!who && m.role !== 'coach') { $('upProg').textContent = 'Pick who was batting.'; return; }
+    await store.putSession(exSession);
+  }
   const H = { Authorization: `Bearer ${localStorage.getItem('nets-token') || ''}` };
   const base = `${api()}/api/sessions/${encodeURIComponent(exSession.id)}`;
   $('upload').disabled = true;
@@ -568,8 +736,10 @@ $('upload').onclick = async () => {
     $('upProg').textContent = !r.ok
       ? `All uploaded, but processing didn't start (${r.status}). Use Process now on the Tag a session page.`
       : pj.started
-        ? 'All uploaded. Processing has started; the session should be ready to tag in about 10 minutes.'
-        : "All uploaded. Processing didn't start by itself: use Process now on the Tag a session page.";
+        ? (exSession.solo ? 'All uploaded. Processing has started; the balls should be in My clips in about 10 minutes.'
+          : 'All uploaded. Processing has started; the session should be ready to tag in about 10 minutes.')
+        : (exSession.solo ? "All uploaded, but processing didn't start by itself. Ask a coach to tap Process now on the Tag a session page."
+          : "All uploaded. Processing didn't start by itself: use Process now on the Tag a session page.");
   } catch (e) {
     $('upProg').textContent = `Upload stopped: ${e.message}. Tap Upload to carry on from where it stopped.`;
     $('upload').disabled = false;

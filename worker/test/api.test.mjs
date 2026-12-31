@@ -263,6 +263,71 @@ assert.equal(pc.clips.length, 0);
 r = await call('GET', '/api/storage', { token: coach.token });
 assert.ok(r.data.percent < 80);
 
+// ---- a solo net with a bowling machine: the player uploads it and it's named by itself ----
+{
+  const msid = '202703051900-net2-mab12';
+  const head = { headers: { 'X-Nets-Key': internalKey() } };
+  const solo = { net: 'Net 2', date: '2027-03-05', bowling: 'machine', solo: { player: adultId },
+    clips: [{ id: 'c001', file: 'clips/c001.mp4', launch_at: 1.2 }, { id: 'c002', file: 'clips/c002.mp4', launch_at: 0.9 }] };
+  r = await call('PUT', `/api/sessions/${msid}`, { token: adult.token, body: { ...solo, bowling: 'bowlers' } });
+  assert.equal(r.status, 403, 'players can only upload bowling machine sessions');
+  r = await call('PUT', `/api/sessions/${msid}`, { token: parent.token, body: solo });
+  assert.equal(r.status, 403, 'and only as one of their own players');
+  r = await call('PUT', `/api/sessions/${msid}/clips/c001.mp4`, { token: adult.token, body: new Uint8Array([1]), raw: true });
+  assert.equal(r.status, 403, 'no clips before the session');
+  r = await call('PUT', `/api/sessions/${msid}`, { token: adult.token, body: solo });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  for (const c of ['c001', 'c002']) {
+    r = await call('PUT', `/api/sessions/${msid}/clips/${c}.mp4`, { token: adult.token, body: new Uint8Array([1, 2]), raw: true, headers: { 'Content-Type': 'video/mp4' } });
+    assert.equal(r.status, 200);
+  }
+  r = await call('PUT', `/api/sessions/${msid}/clips/c003.mp4`, { token: parent.token, body: new Uint8Array([1]), raw: true });
+  assert.equal(r.status, 403, "someone else can't add to it");
+  r = await call('PUT', `/api/sessions/${msid}`, { token: parent.token, body: { ...solo, solo: { player: j1 } } });
+  assert.equal(r.status, 403, "or take it over");
+  r = await call('POST', `/api/sessions/${msid}/process`, { token: adult.token });
+  assert.equal(r.status, 200); assert.equal(r.data.started, true);
+  r = await call('GET', `/api/sessions/${msid}/results`, { token: adult.token });
+  assert.equal(r.status, 403, 'tagging pages stay with coaches');
+  const stored = (await call('GET', `/internal/file?key=sessions/${msid}/session.json`, head)).data;
+  assert.equal(stored.owner, 'adult@example.com'); assert.deepEqual(stored.solo, { player: adultId });
+
+  const mres = { session: { id: msid, net: 'Net 2', date: '2027-03-05', bowling: 'machine' }, pitch_m: 20.12, clips: [
+    { id: 'c001', status: 'delivery', hidden: false, ball, view: 'view/c001.mp4', poster: 'img/c001.jpg', recorded_at: '2027-03-05T19:01:00Z' },
+    { id: 'c002', status: 'ball_not_tracked', hidden: false, view: 'view/c002.mp4', poster: 'img/c002.jpg', recorded_at: '2027-03-05T19:02:00Z' }] };
+  await put(`sessions/${msid}/out/results.json`, JSON.stringify(mres), 'application/json');
+  r = await call('POST', `/internal/status?id=${msid}`, { ...head, body: { state: 'ready' } });
+  assert.equal(r.data.auto_tagged, 2, 'named by itself when processing finishes');
+  const dispatchedBefore = dispatched.length;
+  let ac = await mine(adult);
+  const ms = ac.clips.filter(c => c.session === msid);
+  assert.equal(ms.length, 2);
+  assert.ok(ms.every(c => c.role === 'batter' && c.other === 'machine' && c.other_name === 'Bowling machine' && !c.other_bats));
+  assert.equal(await env.BUCKET.get('index/players/machine.json'), null, 'the machine has no clip list of its own');
+  assert.equal(dispatched.length, dispatchedBefore, 'no learning run for a machine session');
+
+  // a coach can still change it, and processing again then leaves the coach's tags alone
+  r = await call('PUT', `/api/sessions/${msid}/tags`, { token: coach.token, body: { clips: { c001: { batter: adultId, bowler: j1 }, c002: {} } } });
+  assert.equal(r.status, 200); assert.equal(r.data.tagged, 1, 'the machine alone is not someone named');
+  let tg = (await call('GET', `/api/sessions/${msid}/tags`, { token: coach.token })).data;
+  assert.equal(tg.clips.c001.bowler, 'machine', 'a machine session keeps the machine as bowler');
+  r = await call('POST', `/internal/status?id=${msid}`, { ...head, body: { state: 'ready' } });
+  assert.equal(r.data.auto_tagged, undefined);
+  ac = await mine(adult);
+  assert.equal(ac.clips.filter(c => c.session === msid).length, 1);
+
+  // four weeks on, the clip with only the machine named counts as untagged and goes
+  cu = await clearUntagged(env, { nowMs: Date.now() + 29 * 86400_000 });
+  assert.ok(cu.done.some(d => d.session === msid && d.deleted === 1), JSON.stringify(cu));
+
+  // the player can delete their own session; someone else can't
+  r = await call('DELETE', `/api/sessions/${msid}`, { token: parent.token });
+  assert.equal(r.status, 403);
+  r = await call('DELETE', `/api/sessions/${msid}`, { token: adult.token });
+  assert.equal(r.status, 200);
+  assert.equal((await mine(adult)).clips.filter(c => c.session === msid).length, 0);
+}
+
 // the browser asks first which request types the app may use: every one the app uses must be allowed
 {
   const pre = await worker.fetch(new Request(O + '/api/sessions/x', { method: 'OPTIONS', headers: { Origin: 'https://app.example', 'Access-Control-Request-Method': 'DELETE' } }), env);

@@ -140,16 +140,49 @@ def process_clip(args):
     t0 = time.time()
     clip_path, out, cid = Path(args["path"]), Path(args["out"]), args["id"]
     frames, ts, (W, H) = read_clip(clip_path, max_frames=args.get("max_frames"))
+    machine = args.get("machine")          # where the ball comes out of the machine (0-1 of the picture)
+    la = args.get("launch_at")             # when it came out, seconds into the clip
+    trimmed = 0.0
+    if machine and la is not None and len(frames) > 10:
+        # the phone records overlapping clips of a fixed length; keep a second before the ball
+        # leaves the machine and a few after, so the viewing copy starts just before the ball
+        s0 = int(np.searchsorted(ts, la - 1.0))
+        s1 = max(s0 + 10, int(np.searchsorted(ts, la + 3.5)))
+        trimmed = float(ts[min(s0, len(ts) - 1)])
+        frames, ts = frames[s0:s1], ts[s0:s1] - trimmed
+        la -= trimmed
     cam = Camera.from_taps(args["taps"], W, H, args.get("pitch_yards", 22.0))
     empty = None
     if args.get("empty"):
         e = cv2.imread(args["empty"])
         if e is not None:
             empty = cv2.resize(e, (W, H), interpolation=cv2.INTER_AREA)
-    sc = Scene(frames, fps=fps_of(ts), cam=cam)
-    entry = sc.entry_frame()
     result = {"id": cid, "frames": len(frames), "fps": round(fps_of(ts), 2), "duration": round(float(ts[-1]), 2)}
-    if entry is None:
+    if machine:
+        # no bowler to find: the phone kept this clip because a ball left the machine, and noted when
+        mouth = (machine[0] * W, machine[1] * H)
+        if trimmed:
+            result["trimmed_from"] = round(trimmed, 2)
+        if la is not None:
+            s0 = int(np.searchsorted(ts, la - 0.3))
+            s1 = int(np.searchsorted(ts, la + 2.7)) + 2
+        else:
+            s0, s1 = 0, len(frames)
+        sc = Scene(frames, fps=fps_of(ts), cam=cam, window=(s0, s1))
+        entry = sc.window[0]
+        far = cam.project(0.0, 0.0, cam.pitch)
+        path = track_ball(sc, start=max(entry, 1), toward=(float(far[0]), float(far[1])))
+        res = fit(cam, path, ts, machine=mouth) if path else None
+        result["bowler"] = "machine"
+        result["status"] = "delivery" if (res and res["ok"]) else "ball_not_tracked"
+        # never held back: unlike a bowler walking through, nothing else makes the phone keep a clip
+        result["hidden"] = False
+    else:
+        sc = Scene(frames, fps=fps_of(ts), cam=cam)
+        entry = sc.entry_frame()
+    if machine:
+        pass
+    elif entry is None:
         result["status"] = "no_bowler"
         path, res = [], None
     else:
@@ -163,10 +196,11 @@ def process_clip(args):
             result["status"] = "walk_through"     # e.g. a batter walking down to the crease
         else:
             result["status"] = "ball_not_tracked"
-    result["hidden"] = result["status"] in HIDDEN
+    if not machine:
+        result["hidden"] = result["status"] in HIDDEN
     if res:
         result["ball"] = res
-    bsig = bowler_signature(sc) if entry is not None else None
+    bsig = bowler_signature(sc) if entry is not None and not machine else None
     upto = res["first_frame"] if res else len(frames) // 3
     tsig = batter_signature(sc, cam, empty=empty, upto=upto)
 
@@ -177,7 +211,7 @@ def process_clip(args):
     _save_jpg(out / "img" / f"{cid}.jpg", frames[min(poster_i, len(frames) - 1)], max_w=720)
     # bowler thumbnail: the frame where the bowler is a good size
     best = None
-    for i, b in enumerate(sc.bowler):
+    for i, b in enumerate(sc.bowler if not machine else ()):
         if b and b[2] > 20 and (best is None or abs(b[3] - 0.32 * H) < abs(best[1][3] - 0.32 * H)):
             best = (i, b)
     if best:
@@ -231,8 +265,13 @@ def process_session(session_dir, library=None, workers=None, max_frames=None, lo
     def still(c):   # clips after a Recalibrate have their own still of the empty net
         e = c.get("empty")
         return str(sd / e) if e and (sd / e).exists() else (None if c.get("calibration") else empty)
-    jobs = [{"path": str(sd / c["file"]), "out": str(out), "id": c["id"], "taps": c.get("calibration") or sess["calibration"],
-             "pitch_yards": sess.get("pitch_yards", 22.0), "empty": still(c), "max_frames": max_frames} for c in clips]
+    machine = sess.get("bowling") == "machine"
+    def taps(c):
+        return c.get("calibration") or sess["calibration"]
+    jobs = [{"path": str(sd / c["file"]), "out": str(out), "id": c["id"], "taps": taps(c),
+             "pitch_yards": sess.get("pitch_yards", 22.0), "empty": still(c), "max_frames": max_frames,
+             "machine": (taps(c).get("machine") or [0.5, 0.75]) if machine else None,
+             "launch_at": c.get("launch_at") if machine else None} for c in clips]
     workers = workers or max(1, os.cpu_count() or 1)
     t0 = time.time()
     results, sigs = [], []
@@ -287,7 +326,8 @@ def process_session(session_dir, library=None, workers=None, max_frames=None, lo
                         "suggest": grouping.suggest(msig, lib, "batter")})
 
     cam = Camera.from_taps(sess["calibration"], 720, 1280, sess.get("pitch_yards", 22.0))
-    doc = {"session": {k: sess.get(k) for k in ("id", "date", "net", "pitch_yards", "venue")},
+    doc = {"session": {**{k: sess.get(k) for k in ("id", "date", "net", "pitch_yards", "venue")},
+                       "bowling": sess.get("bowling") or "bowlers", "solo": bool(sess.get("solo"))},
            "processed_at": datetime.utcnow().isoformat(timespec="seconds") + "Z",
            "processing_seconds": round(time.time() - t0, 1),
            "pitch_m": round(cam.pitch, 2),

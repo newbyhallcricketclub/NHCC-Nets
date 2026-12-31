@@ -11,7 +11,9 @@ NET_HALF = 2.0      # metres either side of the middle-stump line that count as 
 
 
 class Scene:
-    def __init__(self, frames, fps=60.0, fg_thresh=30, cam=None):
+    def __init__(self, frames, fps=60.0, fg_thresh=30, cam=None, window=None):
+        """window: (first, last) frames to study in detail, when already known (a bowling
+        machine session says when the ball left the machine); otherwise found from the bowler."""
         self.frames = frames
         self.cam = cam
         self.fps = fps
@@ -29,7 +31,7 @@ class Scene:
         q = 4
         bgq = cv2.resize(self.bg, (self.W // q, self.H // q), interpolation=cv2.INTER_AREA)
         self._entry = None
-        for i in range(n):
+        for i in (range(n) if window is None else ()):
             f = cv2.resize(frames[i], (self.W // q, self.H // q), interpolation=cv2.INTER_AREA)
             fg = (cv2.absdiff(f, bgq).max(axis=2) > fg_thresh).astype(np.uint8)
             nlab, lab, st, _ = cv2.connectedComponentsWithStats(fg)
@@ -43,8 +45,12 @@ class Scene:
             if found:
                 self._entry = i
                 break
-        start = self._entry if self._entry is not None else 0
-        stop = min(n, start + int(WINDOW_S * fps) + 2) if self._entry is not None else 0
+        if window is not None:
+            start, stop = max(0, int(window[0])), min(n, int(window[1]))
+            self._entry = start
+        else:
+            start = self._entry if self._entry is not None else 0
+            stop = min(n, start + int(WINDOW_S * fps) + 2) if self._entry is not None else 0
         self.window = (start, stop)
 
         k3 = np.ones((3, 3), np.uint8)

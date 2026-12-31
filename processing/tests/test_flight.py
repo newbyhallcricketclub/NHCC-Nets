@@ -150,6 +150,58 @@ def test_flight_path_for_3d_view():
     assert 0.15 < peak < 1.5, f"comes up off the pitch to a sensible height: {peak}"
 
 
+def make_machine_path(cam, speed_ms, release_d=0.8, release_h=1.0, length_from_batter=4.0, fps=30.0, noise=0.8, seed=3):
+    """A bowling machine: low release, real bounce (the ball keeps climbing in the picture)."""
+    from nets.flight import _state_at_ground
+    rnd = random.Random(seed)
+    target_d = cam.pitch - length_from_batter
+    lo, hi = -0.5, 0.3
+    for _ in range(60):
+        a = (lo + hi) / 2
+        p = [0.05, release_h, release_d, 0.0, speed_ms * math.sin(a), speed_ms * math.cos(a)]
+        _, bd, _, _ = _to_ground(p)
+        if bd > target_d:
+            hi = a
+        else:
+            lo = a
+    _, bd, tb, _ = _to_ground(p)
+    sb, _ = _state_at_ground(p)
+    after = (sb[0], 0.0, sb[2], sb[3], 0.5 * abs(sb[4]), 0.88 * sb[5])
+    times = [i / fps for i in range(int(tb * fps) + 1)]
+    xyz = list(_fly(p, times))
+    k = len(times)
+    while True:
+        t2 = k / fps - tb
+        q = _fly(after, [t2])[0]
+        if q[2] > cam.pitch or q[1] < 0:
+            break
+        xyz.append(q)
+        k += 1
+    u, v = zip(*[cam.project(a[0], a[1], a[2]) for a in xyz])
+    path = [(i, float(u[i]) + rnd.gauss(0, noise), float(v[i]) + rnd.gauss(0, noise), 10) for i in range(len(xyz))]
+    return path, [i / fps for i in range(len(path))], p, bd
+
+
+def test_bowling_machine():
+    """Released below the camera, so in the picture the ball climbs before and after it pitches."""
+    cam = Camera.from_taps(TAPS, 720, 1280)
+    mouth = tuple(float(x) for x in cam.project(0.05, 1.0, 0.8))
+    for mph, length in ((50, 4.0), (70, 6.0), (60, 1.5)):
+        path, ts, truth, bd = make_machine_path(cam, mph / 2.23694, length_from_batter=length)
+        r = fit(cam, path[1:], ts, machine=mouth)
+        assert r and r["ok"], r
+        assert r["saw_bounce"], "bounce found from the upward turn"
+        assert abs(r["speed_mph"] - mph) / mph < 0.08, f"speed {r['speed_mph']} vs {mph}"
+        assert abs(r["bounce"]["from_batter_stumps"] - length) < 1.0, (r["bounce"], length)
+        assert abs(r["release"]["height"] - 1.0) < 0.4, r["release"]
+        assert r["path3d"]["pts"][0][2] < 1.6, "the 3D view starts at the machine, not the popping crease"
+    # the climb before the bounce is not mistaken for one by the bowler rule
+    path, ts, truth, bd = make_machine_path(cam, 60 / 2.23694, length_from_batter=5.0)
+    from nets.flight import cut_at_bounce
+    pre, saw = cut_at_bounce(path, machine=True)
+    assert saw and abs(len(pre) - int(_to_ground(truth)[2] * 30)) <= 2
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):

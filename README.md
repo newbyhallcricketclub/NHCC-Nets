@@ -30,6 +30,9 @@ players list live in the club's private storage, behind a login. Setup steps: `S
 - Clips where no ball was found (batters walking in, people walking past) are held back;
   a coach can keep any that were real balls, or hide clips that weren't.
 - Coaches (emails listed in the `COACHES` secret) upload and tag, and can see everything.
+- Players can upload their own **solo bowling machine sessions**. Those are named by
+  themselves (the machine as bowler, the uploader's player as batter) once processed,
+  and only the player who uploaded one (or a coach) can add to it or delete it.
 - Videos are served through links that only open that clip and expire after 12 hours.
 
 ## Staying free
@@ -62,6 +65,24 @@ sessions can be deleted from the tagging page. A Cloudflare budget alert also em
    page has a **Process now** button.
 
 Keep the phone on charge or a power bank: the screen stays on for the whole session.
+
+### With a bowling machine
+
+**Record nets** has a **Bowlers | Bowling machine** choice (the home page's *Solo net with a
+bowling machine* link opens it ready chosen). Set up as above with the tripod behind the
+machine, then, after the stumps, tap where the ball comes out of the machine. While
+recording, the phone runs two overlapping 8.5-second recordings, started 3.5 seconds apart,
+and watches a narrow strip from the machine's mouth towards the far stumps. A small, quick
+flicker there with nothing big moving is a ball leaving the machine. A recording that
+contains one is kept, with the moment noted; the rest are thrown away. Every ball lands in a
+recording with at least a second before it and 3.5 seconds after. Phones that can't run two
+recordings at once fall back to back-to-back clips. When uploading, the batter is chosen
+(a coach can choose "several batters" instead).
+
+Processing uses the noted moment instead of looking for a bowler. It starts the clip a
+second before the ball, looks for a ball heading for the far stumps (it often climbs the
+picture, as it leaves the machine below the camera), finds the bounce from the first sharp
+upward turn, and fits the flight from the machine's height.
 
 ## How processing works
 
@@ -109,6 +130,8 @@ copies with the ball's path drawn on, thumbnails).
 
 ```
 python processing/tests/test_flight.py     # speed and bounce on synthetic flights
+python processing/tests/test_machine.py    # a made-up bowling machine clip, end to end
+node docs/test/machine.test.mjs            # the machine recorder: overlapping clips, spotting the ball
 node worker/test/api.test.mjs              # sign-up, logins, uploads, tags, who sees what
 node worker/test/local.mjs                 # run the Worker locally with in-memory storage
 ```
