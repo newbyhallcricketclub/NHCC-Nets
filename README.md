@@ -1,4 +1,7 @@
-# NHCC Nets
+# Phoenix Eye
+
+Newby Hall Cricket Club's nets video app. Behind the scenes the repository, storage service and
+bucket keep their original `nhcc-nets` names, so links and installed copies carry on working.
 
 Video, bowling speed and pitch maps from club nets, for Newby Hall Cricket Club.
 A phone or iPad on a tripod behind the bowler's stumps saves a short clip of every ball.
@@ -22,7 +25,7 @@ players list live in the club's private storage, behind a login. Setup steps: `S
 
 ## Who sees what
 
-- People **sign up** (name, email, agreeing to the nets privacy notice). Parents sign up
+- People **sign up** (name, email, agreeing to the Phoenix Eye privacy notice). Parents sign up
   juniors. Only signed-up people appear in the tagging list.
 - Every clip is kept, but a clip can only be watched by someone **tagged in it**: the
   bowler or the batter (a junior's clips by the parent who signed them up). So a tagged

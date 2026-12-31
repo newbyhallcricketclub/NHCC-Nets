@@ -1,4 +1,4 @@
-// NHCC Nets: the club's private storage and logins (a Cloudflare Worker with an R2 bucket).
+// Phoenix Eye (Newby Hall CC's nets video app): the club's private storage and logins (a Cloudflare Worker with an R2 bucket).
 //
 // What lives in the bucket:
 //   accounts/<hash>.json        one per email: name, role, the players it covers, privacy consent
@@ -185,7 +185,7 @@ async function signup(req, env) {
   acc.players = mine.map(x => x.id);
   await putJSON(env, key, acc);
   await putJSON(env, 'players.json', pl);
-  await sendCode(env, email, h, 'Your NHCC Nets sign-up code');
+  await sendCode(env, email, h, 'Your Phoenix Eye sign-up code');
   return json({ ok: true });
 }
 
@@ -195,7 +195,7 @@ async function login(req, env) {
   if (!email) throw httpError(400, 'Please enter a valid email address');
   const h = await sha(email);
   const acc = await getJSON(env, `accounts/${h}.json`, null);
-  if (acc) await sendCode(env, email, h, 'Your NHCC Nets login code');
+  if (acc) await sendCode(env, email, h, 'Your Phoenix Eye login code');
   // same answer either way, so the page can't be used to check who has signed up
   return json({ ok: true });
 }
@@ -427,11 +427,11 @@ async function checkStorage(env) {
   if (level > (st.level || 0)) {
     const gb = (use.bytes / 1e9).toFixed(1), freeGb = (use.free_bytes / 1e9).toFixed(0);
     const text = level >= WARN_AT.length
-      ? `NHCC Nets storage has reached ${gb} GB, past Cloudflare's free ${freeGb} GB. Cloudflare will now charge for the extra (about 1p per GB a month).\n\nTo stop it, delete old sessions on the Tag a session page.`
-      : `NHCC Nets storage is at ${gb} GB of Cloudflare's free ${freeGb} GB (${Math.round(use.percent)}%). Nothing is being charged yet.\n\nTo stay free, delete old sessions on the Tag a session page before it reaches ${freeGb} GB.`;
+      ? `Phoenix Eye storage has reached ${gb} GB, past Cloudflare's free ${freeGb} GB. Cloudflare will now charge for the extra (about 1p per GB a month).\n\nTo stop it, delete old sessions on the Tag a session page.`
+      : `Phoenix Eye storage is at ${gb} GB of Cloudflare's free ${freeGb} GB (${Math.round(use.percent)}%). Nothing is being charged yet.\n\nTo stay free, delete old sessions on the Tag a session page before it reaches ${freeGb} GB.`;
     const coaches = String(env.COACHES || '').split(/[,\s]+/).filter(Boolean);
     for (const to of coaches) {
-      try { await mail(env, to, level >= WARN_AT.length ? 'NHCC Nets: storage now being charged' : 'NHCC Nets: storage getting full', text); }
+      try { await mail(env, to, level >= WARN_AT.length ? 'Phoenix Eye: storage now being charged' : 'Phoenix Eye: storage getting full', text); }
       catch (e) { console.log('storage alert mail failed', to); }
     }
   }

@@ -54,6 +54,6 @@ me().then(m => {
   $('self').checked = false;
   if (playing) $('self').closest('label').classList.add('hidden');
   $('go').textContent = 'Add';
-  document.title = 'Add a child, NHCC Nets';
+  document.title = 'Add a child, Phoenix Eye';
   if (!document.querySelector('.kid')) addKid();
 }).catch(() => {});

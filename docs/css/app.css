@@ -1,4 +1,4 @@
-/* NHCC Nets
+/* Phoenix Eye
    Club navy and yellow, artificial-mat green and crease-line white, on sports-hall grey.
    Anton (tall, condensed, scoreboard-like) for titles and numbers; Fira Sans for reading. */
 
@@ -51,7 +51,7 @@ header.bar .mark {
   width: 38px; height: 38px; border-radius: 10px; background: var(--yellow); flex: none;
   display: grid; place-items: center; text-decoration: none;
 }
-header.bar .mark svg { width: 22px; height: 24px; display: block; }
+header.bar .mark svg { width: 30px; height: 30px; display: block; }
 header.bar .titles { flex: 1; min-width: 0; }
 header.bar h1 { font-family: var(--display); font-weight: 400; font-size: 23px; letter-spacing: .3px; margin: 0; line-height: 1.1; }
 header.bar .sub { font-size: 13px; color: #c3cde0; margin: 1px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
