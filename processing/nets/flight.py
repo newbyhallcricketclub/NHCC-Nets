@@ -128,6 +128,30 @@ def flight_path(cam, p, tb, post, post_t, step=0.01):
             "from": len(back), "bounce": bounce_i, "seen": seen_i}
 
 
+WICKET_HALF = 0.1143     # the wicket is 9 inches wide
+BAILS_TOP = 0.723        # 28-inch stumps plus the bails
+BALL_R = 0.036
+
+
+def stumps_verdict(path3d, L):
+    """Where the ball reaches the batter's stumps: line (x, metres from middle stump as the
+    bowler sees it, + to the right), height, and whether it would have hit them. After the
+    batter has played it this is a prediction from the flight up to then."""
+    if not path3d:
+        return None
+    pts = path3d["pts"]
+    for i in range(1, len(pts)):
+        if pts[i][2] >= L:
+            a, b = pts[i - 1], pts[i]
+            k = (L - a[2]) / max(1e-9, b[2] - a[2])
+            x, y = a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k
+            return {"x": round(x, 3), "height": round(y, 3),
+                    "hitting": bool(abs(x) <= WICKET_HALF + BALL_R and -0.01 <= y <= BAILS_TOP + BALL_R),
+                    "predicted": i > path3d.get("seen", 0),
+                    "time": round(i * path3d.get("dt", 0.01), 3)}
+    return None
+
+
 def cut_at_bounce(path):
     """Keep sightings up to the bounce: the image y peaks, then turns back up."""
     ys = [p[2] for p in path]
@@ -184,6 +208,7 @@ def fit(cam, path, ts):
         path3d = flight_path(cam, p, tb, [(q[1], q[2]) for q in post], [ts[q[0]] - t0 for q in post])
     except Exception:
         path3d = None
+    at_stumps = stumps_verdict(path3d, cam.pitch)
     return {
         "ok": bool(ok),
         "speed_mph": round(speed * 2.23694, 1),
@@ -199,4 +224,5 @@ def fit(cam, path, ts):
         "points": len(pre),
         "first_frame": fr[0],
         "path3d": path3d,
+        "at_stumps": at_stumps,
     }

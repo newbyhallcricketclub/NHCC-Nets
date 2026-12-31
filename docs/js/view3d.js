@@ -2,10 +2,13 @@
 // A small renderer of its own (a pitch, six stumps and one path don't need a 3D library):
 // perspective camera orbiting the pitch, drawn back to front on a canvas.
 //
-// open3D(ball, { pitchM, title }) shows it full screen. ball.path3d is the fitted flight
+// open3D(ball, { pitchM, title, hand }) shows it full screen. ball.path3d is the fitted flight
 // from processing; older clips without it get an approximate path from release, bounce and speed.
+// With the batter's hand known, the sides are named off and leg; the batter's wicket shows
+// whether the ball would have hit it.
 
 import { LENGTH_ZONES, zoneFor } from './lengths.js';
+import { atStumps, WICKET_HALF, BAILS_TOP } from './batting.js';
 
 const STUMP_H = 0.711, STUMP_X = 0.097, STUMP_W = 0.036, BALL_R = 0.036;
 const NEAR = 0.15;
@@ -50,8 +53,10 @@ export function makeCamera(view, W, H) {
   const { yaw, pitch, dist, target } = view;
   const eye = [target[0] + dist * Math.sin(yaw) * Math.cos(pitch), target[1] + dist * Math.sin(pitch), target[2] - dist * Math.cos(yaw) * Math.cos(pitch)];
   const f = V.norm(V.sub(target, eye));
-  const r = V.norm(V.cross(f, [0, 1, 0]));
-  const u = V.cross(r, f);
+  // world x is + to the right as the bowler sees it (as in the camera picture), so screen
+  // right from behind the bowler is +x: right = up × forward, up = forward × right
+  const r = V.norm(V.cross([0, 1, 0], f));
+  const u = V.cross(f, r);
   const F = 0.62 * Math.max(W, H * 0.75);
   // world [x across, height, d] -> camera space [right, up, forward]
   const toCam = p => { const v = V.sub([p[0], p[1], p[2]], eye); return [V.dot(v, r), V.dot(v, u), V.dot(v, f)]; };
@@ -75,7 +80,7 @@ function clipNear(poly) {
 // drawing
 
 
-function drawScene(g, W, H, view, flight, L, progress) {
+function drawScene(g, W, H, view, flight, L, progress, extra = {}) {
   const cam = makeCamera(view, W, H);
   const C = p => cam.toCam(p);
   const poly = (pts3, fill, stroke, lw) => {
@@ -131,9 +136,23 @@ function drawScene(g, W, H, view, flight, L, progress) {
     const c = C([0, 0, d]);
     if (c[2] > NEAR) { const sp = cam.toScreen(c); if (sp[0] > -50 && sp[0] < W + 50 && sp[1] > 0 && sp[1] < H) g.fillText(text, sp[0], sp[1] + 4); }
   }
+  // off side and leg side at the batter's end (off is the bowler's left for a right-hander)
+  if (extra.hand) {
+    g.font = '500 12px "Fira Sans", system-ui, sans-serif'; g.fillStyle = '#ffffffb3';
+    const offX = extra.hand === 'left' ? 1 : -1;
+    // out wide in the bowler's half, clear of the length names; only when far enough apart to read
+    const at = [[offX * 2.5, 'Off side'], [-offX * 2.5, 'Leg side']].map(([x, text]) => [C([x, 0, 5]), text]);
+    if (at.every(([c]) => c[2] > NEAR)) {
+      const sps = at.map(([c]) => cam.toScreen(c));
+      if (Math.hypot(sps[0][0] - sps[1][0], sps[0][1] - sps[1][1]) > 90)
+        at.forEach(([, text], k) => { const sp = sps[k]; if (sp[0] > -50 && sp[0] < W + 50 && sp[1] > 0 && sp[1] < H) g.fillText(text, sp[0], sp[1] + 4); });
+    }
+  }
   if (!flight) return;
   const P = flight.pts, n = P.length;
   const upto = Math.max(1, Math.min(n - 1, Math.floor(progress * (n - 1))));
+  const cross = extra.verdict ? P.findIndex(q => q[2] >= L) : -1;
+  const passed = cross > 0 && upto >= cross;
   // shadow on the ground and the bounce mark
   for (let i = 0; i < upto; i++) line([P[i][0], 0, P[i][2]], [P[i + 1][0], 0, P[i + 1][2]], 'rgba(0,0,0,.28)', Math.max(1.5, cw * 1.2));
   if (upto >= flight.bounce) {
@@ -155,6 +174,20 @@ function drawScene(g, W, H, view, flight, L, progress) {
   for (const d of [0, L]) {
     const c = C([0, STUMP_H + 0.01, d]);
     items.push({ z: c[2] - 0.01, draw: () => line([-STUMP_X - 0.02, STUMP_H + 0.01, d], [STUMP_X + 0.02, STUMP_H + 0.01, d], '#ffd84d', Math.max(1.2, cam.F * 0.018 / Math.max(c[2], NEAR))) });
+  }
+  // the batter's wicket as a target: where a ball would have to pass to hit it. Lights up
+  // yellow when the ball gets there and would have hit, with a ring where it passed.
+  if (extra.verdict) {
+    const v = extra.verdict, hw = WICKET_HALF + 0.036, top = BAILS_TOP + 0.036;
+    const win = [[-hw, 0, L], [hw, 0, L], [hw, top, L], [-hw, top, L]];
+    const cz = C([0, top / 2, L])[2];
+    items.push({ z: cz + 0.03, draw: () => poly(win, passed && v.hitting ? 'rgba(255,201,21,.42)' : 'rgba(255,255,255,.10)',
+      passed ? (v.hitting ? '#ffc915' : '#ffffffaa') : '#ffffff55', passed ? 2 : 1) });
+    if (passed) {
+      const ring = [];
+      for (let a = 0; a < 20; a++) ring.push([v.x + 0.06 * Math.cos(a / 20 * 2 * Math.PI), Math.max(0.005, v.height) + 0.06 * Math.sin(a / 20 * 2 * Math.PI), L]);
+      items.push({ z: cz - 0.03, draw: () => poly(ring, null, v.hitting ? '#ffffff' : '#ff8a80', 2.5) });
+    }
   }
   for (let i = 0; i < upto; i++) {
     const a = P[i], b = P[i + 1], ca = C(a), cb = C(b), z = (ca[2] + cb[2]) / 2;
@@ -182,9 +215,10 @@ function drawScene(g, W, H, view, flight, L, progress) {
 let closeCurrent = null;
 if (typeof window !== 'undefined') window.addEventListener('popstate', () => { if (closeCurrent) { const f = closeCurrent; closeCurrent = null; f(); } });
 
-export function open3D(ball, { pitchM = 20.12, title = '' } = {}) {
+export function open3D(ball, { pitchM = 20.12, title = '', hand = null } = {}) {
   const L = pitchM;
   const flight = flightPoints(ball, L);
+  const verdict = flight && !flight.estimated ? atStumps(ball, L) : null;
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const ov = el('div', 'v3d'); ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-label', '3D view of the ball');
   const top = el('div', 'v3d-top');
@@ -209,6 +243,11 @@ export function open3D(ball, { pitchM = 20.12, title = '' } = {}) {
   const replay = el('button', 'v3d-btn primary', 'Replay'); replay.type = 'button';
   bar.append(seg, replay);
   if (flight && flight.estimated) bar.appendChild(el('div', 'v3d-note', 'Approximate path: this clip was processed before full 3D paths were kept.'));
+  if (verdict) {
+    const chip = el('div', 'v3d-verdict ' + (verdict.hitting ? 'hit' : 'miss'), verdict.hitting ? 'Would have hit the stumps' : 'Missing the stumps');
+    if (verdict.predicted) chip.appendChild(el('small', null, ' prediction'));
+    const row = el('div', 'v3d-vrow'); row.appendChild(chip); bar.prepend(row);
+  }
   ov.append(top, canvas, hint, bar);
 
   let view = { ...start, target: start.target.slice() };
@@ -232,7 +271,7 @@ export function open3D(ball, { pitchM = 20.12, title = '' } = {}) {
       dirty = true;
     }
     if (playing) { progress = Math.min(1, (now - playStart) / playDur); if (progress >= 1) playing = false; dirty = true; }
-    if (dirty) { const r = canvas.getBoundingClientRect(); drawScene(g, r.width, r.height, view, flight, L, progress); dirty = false; }
+    if (dirty) { const r = canvas.getBoundingClientRect(); drawScene(g, r.width, r.height, view, flight, L, progress, { verdict, hand }); dirty = false; }
     if (anim || playing) raf = requestAnimationFrame(frame);
   };
   const kick = () => { dirty = true; if (!raf) raf = requestAnimationFrame(frame); };
@@ -258,7 +297,7 @@ export function open3D(ball, { pitchM = 20.12, title = '' } = {}) {
     if (!pts.has(e.pointerId)) return;
     const prev = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
     if (pts.size === 1) {
-      view.yaw += (e.clientX - prev[0]) * 0.008;
+      view.yaw -= (e.clientX - prev[0]) * 0.008;
       view.pitch = Math.max(0.04, Math.min(1.53, view.pitch + (e.clientY - prev[1]) * 0.006));
     } else if (pts.size === 2 && pinch0) {
       const [a, b] = [...pts.values()];
@@ -271,8 +310,8 @@ export function open3D(ball, { pitchM = 20.12, title = '' } = {}) {
   canvas.addEventListener('wheel', e => { e.preventDefault(); view.dist = Math.max(4, Math.min(45, view.dist * Math.exp(e.deltaY * 0.001))); hideHint(); kick(); }, { passive: false });
   const onKey = e => {
     if (e.key === 'Escape') close();
-    else if (e.key === 'ArrowLeft') { view.yaw -= 0.15; kick(); }
-    else if (e.key === 'ArrowRight') { view.yaw += 0.15; kick(); }
+    else if (e.key === 'ArrowLeft') { view.yaw += 0.15; kick(); }
+    else if (e.key === 'ArrowRight') { view.yaw -= 0.15; kick(); }
   };
 
   const teardown = () => { cancelAnimationFrame(raf); window.removeEventListener('resize', size); document.removeEventListener('keydown', onKey); ov.remove(); document.body.style.overflow = ''; };

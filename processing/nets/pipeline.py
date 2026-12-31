@@ -68,6 +68,65 @@ def _render(out_path, frames, fps, path, res):
     p.wait()
 
 
+def closeup_box(cam, W, H, frames, empty, upto):
+    """A close-up of the batter: a fixed window around them (no jitter), centred on where the
+    picture differs from the empty net near the far stumps, wide enough for the backswing.
+    Also a guess at which way they stand: a right-hander's body is on the leg side of the
+    stumps, which is the right of the picture from behind the bowler."""
+    s = cam.stump_px(cam.pitch)
+    u, v = cam.project(0.0, 0.0, cam.pitch)
+    centre = u
+    stance = None
+    if empty is not None and s > 4:
+        x0, x1 = int(max(0, u - 5 * s)), int(min(W, u + 5 * s))
+        y0, y1 = int(max(0, v - 3.2 * s)), int(min(H, v + 0.3 * s))
+        if x1 - x0 > 10 and y1 - y0 > 10:
+            acc = np.zeros(x1 - x0)
+            for i in range(0, max(1, upto), 3):
+                acc += (cv2.absdiff(frames[i][y0:y1, x0:x1], empty[y0:y1, x0:x1]).max(axis=2) > 35).sum(axis=0)
+            if acc.sum() > 50:
+                c = np.cumsum(acc)
+                centre = x0 + int(np.searchsorted(c, c[-1] / 2))
+                if abs(centre - u) > 0.35 * s:
+                    stance = "right" if centre > u else "left"
+                centre = min(max(centre, u - 2 * s), u + 2 * s)
+    bw, bh = 5.6 * s, 4.6 * s
+    x0 = int(round(min(max(0, centre - bw / 2), W - bw)))
+    y0 = int(round(min(max(0, v - 4.1 * s), H - bh)))
+    return (x0, y0, int(round(min(W, x0 + bw))), int(round(min(H, y0 + bh)))), stance
+
+
+def _render_closeup(out_path, frames, fps, box, path, res, width=480):
+    """The batter close-up: the same clip cropped to the batter and enlarged, with the trail."""
+    x0, y0, x1, y1 = box
+    sc = width / max(1, x1 - x0)
+    w, h = width, int(round((y1 - y0) * sc / 2)) * 2
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{w}x{h}",
+           "-r", f"{fps:.3f}", "-i", "-", "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
+           "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-an", str(out_path)]
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+    seen = {q[0]: ((q[1] - x0) * sc, (q[2] - y0) * sc) for q in path} if path else {}
+    last = max(seen) if seen else None
+    ok = bool(res and res.get("ok"))
+    first = None
+    for i, f in enumerate(frames):
+        g = cv2.resize(f[y0:y1, x0:x1], (w, h), interpolation=cv2.INTER_CUBIC)
+        pts = [tuple(int(round(c)) for c in seen[k]) for k in sorted(seen) if k <= i]
+        for a, b in zip(pts, pts[1:]):
+            cv2.line(g, a, b, RED, 3, cv2.LINE_AA)
+        if ok and last is not None and i > last:
+            bu, bv = res["bounce"]["image"]
+            bx, by = (bu - x0) * sc, (bv - y0) * sc
+            if 0 <= bx < w and 0 <= by < h:
+                cv2.circle(g, (int(bx), int(by)), 12, YELLOW, 3, cv2.LINE_AA)
+        if first is None:
+            first = g
+        p.stdin.write(g.tobytes())
+    p.stdin.close()
+    p.wait()
+    return first
+
+
 def _save_jpg(path, img, max_w=None):
     if max_w and img.shape[1] > max_w:
         s = max_w / img.shape[1]
@@ -125,6 +184,16 @@ def process_clip(args):
         pad = int(0.08 * h)
         _save_jpg(out / "img" / f"{cid}_bowler.jpg",
                   frames[i][max(0, y - pad):y + h + pad, max(0, x - pad):x + w + pad], max_w=400)
+    # batter close-up
+    box, stance = closeup_box(cam, W, H, frames, empty, upto)
+    result["stance"] = stance
+    if box[2] - box[0] > 20 and box[3] - box[1] > 20:
+        _render_closeup(out / "view" / f"{cid}_bat.mp4", frames, fps_of(ts), box, path if (res and res["ok"]) else [], res)
+        x0, y0, x1, y1 = box
+        _save_jpg(out / "img" / f"{cid}_bat.jpg", cv2.resize(frames[min(poster_i, len(frames) - 1)][y0:y1, x0:x1],
+                                                            (480, int(480 * (y1 - y0) / (x1 - x0)) // 2 * 2), interpolation=cv2.INTER_CUBIC))
+        result["closeup"] = f"view/{cid}_bat.mp4"
+        result["closeup_poster"] = f"img/{cid}_bat.jpg"
     x0, y0, x1, y1 = batter_box(cam, W, H)
     if x1 - x0 > 10 and y1 - y0 > 10:
         crop = frames[min(upto, len(frames) - 1)][y0:y1, x0:x1]

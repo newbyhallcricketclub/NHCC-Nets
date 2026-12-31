@@ -103,9 +103,11 @@ r = await call('GET', '/internal/pending', { headers: { 'X-Nets-Key': internalKe
 assert((await call('GET', '//internal/pending', { headers: { 'X-Nets-Key': internalKey() } })).status === 200, 'doubled slash still reaches processing');
 assert.deepEqual(r.data.process, [sid]);
 const ball = { ok: true, speed_mph: 52.3, speed_kmh: 84.2, bounce: { d: 14, x: 0.1, from_batter_stumps: 6.1 }, full_toss: false,
-  release: { d: 1.4, height: 2.0, x: -0.3 }, path3d: { dt: 0.01, pts: [[-0.3, 2, 1.4], [0, 1, 8], [0.1, 0, 14], [0.1, 0.4, 20]], bounce: 2, seen: 3 } };
+  release: { d: 1.4, height: 2.0, x: -0.3 }, path3d: { dt: 0.01, pts: [[-0.3, 2, 1.4], [0, 1, 8], [0.1, 0, 14], [0.1, 0.4, 20]], bounce: 2, seen: 3 },
+  at_stumps: { x: 0.1, height: 0.4, hitting: true, predicted: true, time: 0.62 } };
 const results = { session: { id: sid, net: 'Net 1', date: '2027-02-21' }, pitch_m: 20.12, clips: [
-  { id: 'c001', status: 'delivery', hidden: false, ball, view: 'view/c001.mp4', poster: 'img/c001.jpg', recorded_at: '2027-02-21T18:31:00Z' },
+  { id: 'c001', status: 'delivery', hidden: false, ball, view: 'view/c001.mp4', poster: 'img/c001.jpg', recorded_at: '2027-02-21T18:31:00Z',
+    closeup: 'view/c001_bat.mp4', closeup_poster: 'img/c001_bat.jpg', stance: 'right' },
   { id: 'c002', status: 'ball_not_tracked', hidden: true, view: 'view/c002.mp4', poster: 'img/c002.jpg', recorded_at: '2027-02-21T18:32:00Z' },
   { id: 'c003', status: 'delivery', hidden: false, ball, view: 'view/c003.mp4', poster: 'img/c003.jpg', recorded_at: '2027-02-21T18:33:00Z' }],
   bowler_groups: [], batter_stints: [], batter_groups: [] };
@@ -113,6 +115,7 @@ const put = (k, b, ct) => call('PUT', `/internal/file?key=${encodeURIComponent(k
 await put(`sessions/${sid}/out/results.json`, JSON.stringify(results), 'application/json');
 const video = new Uint8Array(1000).map((_, i) => i % 256);
 for (const c of ['c001', 'c002', 'c003']) { await put(`sessions/${sid}/out/view/${c}.mp4`, video, 'video/mp4'); await put(`sessions/${sid}/out/img/${c}.jpg`, new Uint8Array([9]), 'image/jpeg'); }
+await put(`sessions/${sid}/out/view/c001_bat.mp4`, video.slice(0, 400), 'video/mp4');
 r = await call('POST', `/internal/status?id=${sid}`, { headers: { 'X-Nets-Key': internalKey() }, body: { state: 'ready' } });
 assert.equal(r.data.state, 'ready');
 
@@ -148,6 +151,32 @@ let ac = await mine(adult);
 assert.deepEqual(ac.clips.map(c => c.clip), ['c001'], 'the adult sees c001 as batter, with the junior bowling');
 assert.equal(ac.clips[0].ball.path3d.pts.length, 4, 'the 3D path reaches the player');
 assert.equal(ac.clips[0].ball.release.height, 2.0, 'and the release point');
+assert.equal(ac.clips[0].ball.at_stumps.hitting, true, 'and whether it would have hit the stumps');
+assert.equal(ac.clips[0].stance, 'right');
+assert.equal(ac.clips[0].other_name, 'Jo Junior', 'the batter sees who bowled it');
+assert.equal(pc.clips.find(c => c.clip === 'c001').other_name, 'Alex Adult', 'and the bowler sees who faced it');
+assert.equal(pc.clips.find(c => c.clip === 'c003').other_name, null, 'an untagged bowler stays unnamed');
+r = await call('GET', new URL(ac.clips[0].closeup_url).pathname + new URL(ac.clips[0].closeup_url).search);
+assert.equal(r.status, 200, 'close-up link works'); assert.equal(r.data.byteLength, 400);
+assert.equal(pc.clips.find(c => c.clip === 'c003').closeup_url, null, 'no close-up, no link');
+
+// batting hand: the player or their parent can set it, not someone else; coaches can
+r = await call('PUT', `/api/players/${adultId}/bats`, { token: adult.token, body: { bats: 'left' } });
+assert.equal(r.status, 200); assert.equal(r.data.bats, 'left');
+r = await call('PUT', `/api/players/${j1}/bats`, { token: adult.token, body: { bats: 'left' } });
+assert.equal(r.status, 403, 'not your player');
+r = await call('PUT', `/api/players/${j1}/bats`, { token: parent.token, body: { bats: 'sideways' } });
+assert.equal(r.status, 400);
+r = await call('PUT', `/api/players/${j1}/bats`, { token: coach.token, body: { bats: 'right' } });
+assert.equal(r.status, 200);
+ac = await mine(adult);
+assert.equal(ac.players[0].bats, 'left'); assert.equal(ac.clips[0].bats, 'left');
+r = await call('GET', '/api/me', { token: parent.token });
+assert.equal(r.data.players.find(p => p.id === j1).bats, 'right');
+pc = await mine(parent);
+assert.equal(pc.clips.find(c => c.clip === 'c001').other_bats, 'left', 'the bowler sees which way the batter bats');
+r = await call('PUT', `/api/players/${adultId}/bats`, { token: adult.token, body: { bats: null } });
+assert.equal(r.data.bats, null, 'and clear it');
 const cc = await mine(coach);
 assert.equal(cc.clips.length, 0);
 u = new URL(pc.clips[0].view_url);
