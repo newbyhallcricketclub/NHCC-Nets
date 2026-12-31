@@ -186,10 +186,11 @@ def machine_release(cam, mouth, height=1.0):
     return float(min(max(d, -2.0), cam.pitch - 4.0))
 
 
-def fit(cam, path, ts, machine=None):
+def fit(cam, path, ts, machine=None, machine_mode=False):
     """Returns a dict of results, or None if there isn't enough of the flight.
-    machine: the machine's mouth in the picture (pixels) for a bowling machine session."""
-    md = machine_release(cam, machine) if machine is not None else None
+    machine: the machine's mouth in the picture (pixels), if it was tapped; machine_mode:
+    a bowling machine session (the mouth may not have been visible to tap)."""
+    md = machine_release(cam, machine) if (machine is not None or machine_mode) else None
     pre, saw_bounce = cut_at_bounce(path, machine=md is not None)
     if len(pre) < 8:
         return None
@@ -212,7 +213,9 @@ def fit(cam, path, ts, machine=None):
         if md is None:
             prior = [(p[2] - (1.4 + p[5] * 2 * frame_dt)) / 0.8, (p[1] - 1.9) / 0.5]
         else:
-            prior = [(p[2] - (md + p[5] * 2 * frame_dt)) / 2.0, (p[1] - 1.1) / 0.7]
+            # with no tap, the machine could be anywhere near the bowler's end, and the ball
+            # first seen well down the pitch: a very loose prior on where
+            prior = [(p[2] - (md + p[5] * 2 * frame_dt)) / (2.0 if machine is not None else 5.0), (p[1] - 1.1) / 0.7]
         return np.concatenate([r, prior])
 
     best = None

@@ -140,13 +140,18 @@ def process_clip(args):
     t0 = time.time()
     clip_path, out, cid = Path(args["path"]), Path(args["out"]), args["id"]
     frames, ts, (W, H) = read_clip(clip_path, max_frames=args.get("max_frames"))
-    machine = args.get("machine")          # where the ball comes out of the machine (0-1 of the picture)
-    la = args.get("launch_at")             # when it came out, seconds into the clip
+    machine = args.get("machine")          # where the ball comes out of the machine (0-1 of the picture), if tapped
+    machine_mode = args.get("bowling") == "machine" or bool(machine)
+    la = args.get("launch_at")             # roughly when it came out, seconds into the clip
+    # how early the ball may have left before the noted moment: seeing it leave the mouth is
+    # close; a sound (machine or bat), or a first sighting further down the pitch, can be up
+    # to a second late
+    early = 0.3 if args.get("trigger") in (None, "mouth") else 1.0
     trimmed = 0.0
-    if machine and la is not None and len(frames) > 10:
-        # the phone records overlapping clips of a fixed length; keep a second before the ball
+    if machine_mode and la is not None and len(frames) > 10:
+        # the phone records overlapping clips of a fixed length; keep from a little before the ball
         # leaves the machine and a few after, so the viewing copy starts just before the ball
-        s0 = int(np.searchsorted(ts, la - 1.0))
+        s0 = int(np.searchsorted(ts, la - 0.5 - early))
         s1 = max(s0 + 10, int(np.searchsorted(ts, la + 3.5)))
         trimmed = float(ts[min(s0, len(ts) - 1)])
         frames, ts = frames[s0:s1], ts[s0:s1] - trimmed
@@ -158,13 +163,13 @@ def process_clip(args):
         if e is not None:
             empty = cv2.resize(e, (W, H), interpolation=cv2.INTER_AREA)
     result = {"id": cid, "frames": len(frames), "fps": round(fps_of(ts), 2), "duration": round(float(ts[-1]), 2)}
-    if machine:
+    if machine_mode:
         # no bowler to find: the phone kept this clip because a ball left the machine, and noted when
-        mouth = (machine[0] * W, machine[1] * H)
+        mouth = (machine[0] * W, machine[1] * H) if machine else None
         if trimmed:
             result["trimmed_from"] = round(trimmed, 2)
         if la is not None:
-            s0 = int(np.searchsorted(ts, la - 0.3))
+            s0 = int(np.searchsorted(ts, la - early))
             s1 = int(np.searchsorted(ts, la + 2.7)) + 2
         else:
             s0, s1 = 0, len(frames)
@@ -172,15 +177,16 @@ def process_clip(args):
         entry = sc.window[0]
         far = cam.project(0.0, 0.0, cam.pitch)
         path = track_ball(sc, start=max(entry, 1), toward=(float(far[0]), float(far[1])))
-        res = fit(cam, path, ts, machine=mouth) if path else None
+        res = fit(cam, path, ts, machine=mouth, machine_mode=True) if path else None
         result["bowler"] = "machine"
+        result["trigger"] = args.get("trigger")
         result["status"] = "delivery" if (res and res["ok"]) else "ball_not_tracked"
-        # never held back: unlike a bowler walking through, nothing else makes the phone keep a clip
-        result["hidden"] = False
+        # a sound or a flicker can keep a clip with no ball in it: hold those back, as with bowlers
+        result["hidden"] = result["status"] != "delivery"
     else:
         sc = Scene(frames, fps=fps_of(ts), cam=cam)
         entry = sc.entry_frame()
-    if machine:
+    if machine_mode:
         pass
     elif entry is None:
         result["status"] = "no_bowler"
@@ -196,11 +202,11 @@ def process_clip(args):
             result["status"] = "walk_through"     # e.g. a batter walking down to the crease
         else:
             result["status"] = "ball_not_tracked"
-    if not machine:
+    if not machine_mode:
         result["hidden"] = result["status"] in HIDDEN
     if res:
         result["ball"] = res
-    bsig = bowler_signature(sc) if entry is not None and not machine else None
+    bsig = bowler_signature(sc) if entry is not None and not machine_mode else None
     upto = res["first_frame"] if res else len(frames) // 3
     tsig = batter_signature(sc, cam, empty=empty, upto=upto)
 
@@ -211,7 +217,7 @@ def process_clip(args):
     _save_jpg(out / "img" / f"{cid}.jpg", frames[min(poster_i, len(frames) - 1)], max_w=720)
     # bowler thumbnail: the frame where the bowler is a good size
     best = None
-    for i, b in enumerate(sc.bowler if not machine else ()):
+    for i, b in enumerate(sc.bowler if not machine_mode else ()):
         if b and b[2] > 20 and (best is None or abs(b[3] - 0.32 * H) < abs(best[1][3] - 0.32 * H)):
             best = (i, b)
     if best:
@@ -270,8 +276,10 @@ def process_session(session_dir, library=None, workers=None, max_frames=None, lo
         return c.get("calibration") or sess["calibration"]
     jobs = [{"path": str(sd / c["file"]), "out": str(out), "id": c["id"], "taps": taps(c),
              "pitch_yards": sess.get("pitch_yards", 22.0), "empty": still(c), "max_frames": max_frames,
-             "machine": (taps(c).get("machine") or [0.5, 0.75]) if machine else None,
-             "launch_at": c.get("launch_at") if machine else None} for c in clips]
+             "bowling": "machine" if machine else "bowlers",
+             "machine": taps(c).get("machine") if machine else None,
+             "launch_at": c.get("launch_at") if machine else None,
+             "trigger": c.get("trigger") if machine else None} for c in clips]
     workers = workers or max(1, os.cpu_count() or 1)
     t0 = time.time()
     results, sigs = [], []

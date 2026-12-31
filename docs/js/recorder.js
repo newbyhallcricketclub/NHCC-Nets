@@ -4,7 +4,7 @@ import { CLIP_SECONDS, PITCH_OPTIONS } from './config.js';
 import { api, me, loginForm } from './auth.js';
 import { cameraFromTaps, drawPitch } from './camera.js';
 import { findStumps } from './stumps.js';
-import { RollingPlan, LaunchDetector, MACHINE } from './machine.js';
+import { RollingPlan, LaunchDetector, FlightDetector, SoundTrigger, flightView, MACHINE } from './machine.js';
 
 const $ = id => document.getElementById(id);
 const POINTS = [
@@ -29,6 +29,12 @@ let marks = {};             // where each mark came from: 'found' (detected) or 
 let still = null, lastFind = null, finding = false, findGen = 0, findTimer = 0;
 // bowling machine sessions: where the ball comes out, and the rolling clips
 let machinePt = null, plan = null, detector = null, slots = new Map();
+// with a machine, three ways to tell a ball has gone: its mouth (if tapped), the ball in flight
+// over the pitch, and the sound of the machine or bat (the microphone is only listened to,
+// never recorded)
+let flightDet = null, fview = null, soundDet = null;
+let audioCtx = null, micStream = null, micAnalyser = null, micBuf = null;
+const crop = document.createElement('canvas'), cctx = crop.getContext('2d', { willReadFrequently: true });
 const isMachine = () => !!session && session.bowling === 'machine';
 const small = document.createElement('canvas');
 const sctx = small.getContext('2d', { willReadFrequently: true });
@@ -81,6 +87,7 @@ async function listSessions() {
 
 async function startCamera() {
   $('camerr').classList.add('hidden');
+  if (bowling === 'machine') makeAudio();
   try {
     stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
@@ -91,6 +98,7 @@ async function startCamera() {
     $('camerr').classList.remove('hidden');
     return;
   }
+  if (bowling === 'machine') startListening();
   clipSeconds = Number($('cliplen').value) || CLIP_SECONDS;
   const now = new Date();
   const net = $('net').value.trim() || 'Net 1';
@@ -165,8 +173,8 @@ function calPrompt() {
   if (nxt) return (Object.keys(taps).length ? '' : 'Clear the net. Line the stumps up roughly in the boxes, then: ') + nxt[1];
   if (!(Number($('dist').value) >= 0.5)) return 'Now measure from the near middle stump to the spot under the phone, and enter it below.';
   if (!calCam) return "Those taps and that distance don't fit together. Check the distance, or Undo and tap again.";
-  if (isMachine() && !machinePt) return 'The stumps look right. Now tap where the ball comes out of the machine.';
-  if (isMachine()) return 'Ready. Tap near the ring to move it, or tap Start recording.';
+  if (isMachine() && !machinePt) return 'The stumps look right. If you can see where the ball comes out of the machine, tap it (it helps, but isn\u2019t needed). Then tap Start recording.';
+  if (isMachine()) return 'Ready. Tap near the ring to move it, Undo to remove it, or tap Start recording.';
   return (found ? 'Found the stumps. ' : '') + 'Check the drawn stumps sit on the real ones' + (found ? ': tap near a mark to move it.' : ' (if not, check the distance or tap again).');
 }
 
@@ -174,7 +182,7 @@ function updateCal() {
   const v = $('video'), dist = Number($('dist').value);
   calCam = nextPoint() ? null : cameraFromTaps(taps, v.videoWidth, v.videoHeight, session.pitch_yards, dist);
   $('dist').classList.toggle('need', !nextPoint() && !(dist >= 0.5));
-  $('caldone').disabled = !calCam || (isMachine() && !machinePt);
+  $('caldone').disabled = !calCam;
   setMsg(calPrompt());
   drawOverlay();
 }
@@ -349,6 +357,7 @@ async function runFind(gen) {
 }
 $('caldone').onclick = async () => {
   if (!calCam) return;
+  if (isMachine()) startListening();
   findGen++;
   const calibration = { ...taps, camera_distance_m: Number($('dist').value), marks: { ...marks } };
   if (isMachine()) calibration.machine = machinePt;
@@ -378,6 +387,39 @@ $('recal').onclick = async () => {
   beginCalibration(true);
 };
 
+// The microphone, for hearing the machine fire or the bat hit the ball. It is analysed for
+// loudness on the phone and never recorded, saved or uploaded. If it can't be used, the app
+// carries on watching.
+// made during a tap (Start camera), so the browser lets it run
+function makeAudio() {
+  if (audioCtx) { if (audioCtx.state === 'suspended' && audioCtx.resume) audioCtx.resume(); return; }
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC) audioCtx = new AC();
+  } catch { audioCtx = null; }
+}
+function startListening() {
+  makeAudio();
+  if (!audioCtx || micStream || !navigator.mediaDevices) return;
+  navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, video: false })
+    .then(ms => {
+      micStream = ms;
+      const src = audioCtx.createMediaStreamSource(ms);
+      micAnalyser = audioCtx.createAnalyser();
+      micAnalyser.fftSize = 2048;
+      micBuf = new Float32Array(micAnalyser.fftSize);
+      src.connect(micAnalyser);
+      if (audioCtx.state === 'suspended' && audioCtx.resume) audioCtx.resume();
+      setStatus();
+    })
+    .catch(() => { micAnalyser = null; setStatus(); });
+}
+function stopListening() {
+  if (micStream) micStream.getTracks().forEach(t => t.stop());
+  if (audioCtx && audioCtx.close) audioCtx.close().catch(() => {});
+  micStream = micAnalyser = micBuf = audioCtx = null;
+}
+
 // ---------- recording ----------
 function pickMime() {
   if (!window.MediaRecorder) return null;
@@ -395,7 +437,12 @@ function startRecording() {
   if (isMachine()) {
     const cal = currentCalib ? session.recal[currentCalib - 1].calibration : session.calibration;
     plan = new RollingPlan({ single: plan ? plan.single : false });
-    detector = new LaunchDetector({ mouth: cal.machine, toward: cal.far_base });
+    detector = cal.machine ? new LaunchDetector({ mouth: cal.machine, toward: cal.far_base }) : null;
+    const v = $('video');
+    fview = liveCam ? flightView(liveCam, v.videoWidth, v.videoHeight) : null;
+    flightDet = fview ? new FlightDetector({ far: fview.far, ignore: fview.ignore, scale: fview.scale }) : null;
+    if (fview) { crop.width = fview.cw; crop.height = fview.ch; }
+    soundDet = new SoundTrigger();
     trigger = null;
   } else {
     trigger = new BowlerTrigger({
@@ -415,7 +462,8 @@ function setStatus() {
   const d = $('dot');
   if (isMachine()) {
     d.className = 'status-dot ' + (slots.size ? 'rec' : 'armed');
-    setMsg(plan && plan.single ? 'Watching for balls from the machine (one clip at a time on this phone)' : 'Watching for balls from the machine');
+    setMsg('Watching for balls from the machine' + (micAnalyser ? ' and listening' : '') +
+      (plan && plan.single ? ' (one clip at a time on this phone)' : ''));
     $('count').textContent = clipCount;
     return;
   }
@@ -446,9 +494,32 @@ function frameLoop(id) {
     for (let i = 0, j = 0; i < gray.length; i++, j += 4) gray[i] = (d[j] * 77 + d[j + 1] * 150 + d[j + 2] * 29) >> 8;
     const t = performance.now() / 1000;
     if (isMachine()) {
-      const L = detector.feed(gray, w, h, t);
-      if (L != null) plan.launch(L);
-      $("meter").style.width = `${Math.min(100, detector.last * 900)}%`;
+      let meter = 0;
+      if (detector) {
+        const L = detector.feed(gray, w, h, t);
+        if (L != null) plan.launch(L, 'mouth');
+        meter = Math.max(meter, detector.last * 9);
+      }
+      if (flightDet) {
+        // a sharper look at the air over the pitch
+        cctx.drawImage(v, fview.x, fview.y, fview.w, fview.h, 0, 0, fview.cw, fview.ch);
+        const cd = cctx.getImageData(0, 0, fview.cw, fview.ch).data;
+        const cg = new Uint8Array(fview.cw * fview.ch);
+        for (let i = 0, j = 0; i < cg.length; i++, j += 4) cg[i] = (cd[j] * 77 + cd[j + 1] * 150 + cd[j + 2] * 29) >> 8;
+        const L = flightDet.feed(cg, fview.cw, fview.ch, t);
+        if (L != null) plan.launch(L, 'flight');
+        meter = Math.max(meter, flightDet.last * 8);
+      }
+      if (micAnalyser && soundDet) {
+        micAnalyser.getFloatTimeDomainData(micBuf);
+        let peak = 0;
+        for (let i = 0; i < micBuf.length; i++) { const a = Math.abs(micBuf[i]); if (a > peak) peak = a; }
+        const S = soundDet.feed(peak, t);
+        // a thump as the machine fires, or the bat a moment later: say the ball went a little before
+        if (S != null) plan.launch(S - 0.4, 'sound');
+        meter = Math.max(meter, soundDet.last);
+      }
+      $("meter").style.width = `${Math.min(100, meter * 100)}%`;
     } else {
       trigger.feed(gray, w, h, t);
       $("meter").style.width = `${Math.min(100, trigger.last.b * 800)}%`;
@@ -510,7 +581,7 @@ async function finishSlot(slot) {
   const verdict = plan ? plan.close(slot.id) : null;
   if (verdict && verdict.keep && slot.chunks.length) {
     const type = (slot.r && slot.r.mimeType) || slot.chunks[0].type || 'video/mp4';
-    await keepClip(new Blob(slot.chunks, { type }), type, slot.wall, (Date.now() - slot.wall) / 1000, { launch_at: verdict.launch_at });
+    await keepClip(new Blob(slot.chunks, { type }), type, slot.wall, (Date.now() - slot.wall) / 1000, { launch_at: verdict.launch_at, trigger: verdict.trigger });
   }
   setStatus();
   slot.resolve();
@@ -570,7 +641,7 @@ async function keepClip(blob, type, startedAt, seconds, extra = {}) {
 }
 
 $('manual').onclick = () => {
-  if (isMachine()) { if (plan) plan.launch(performance.now() / 1000 - 0.5); setMsg('Keeping this one.'); return; }
+  if (isMachine()) { if (plan) plan.launch(performance.now() / 1000 - 0.5, 'manual'); setMsg('Keeping this one.'); return; }
   if (!rec) { trigger.forceRecording(performance.now() / 1000); beginClip(); }
 };
 $('droplast').onclick = async () => {
@@ -586,7 +657,7 @@ $('end').onclick = async () => {
   if (!confirm('End this session?')) return;
   loopOn = false;
   if (rec) { recAbort = false; clearTimeout(recTimer); rec.stop(); await new Promise(r => setTimeout(r, 400)); }
-  if (isMachine()) await stopAllSlots();
+  if (isMachine()) { await stopAllSlots(); stopListening(); }
   stream && stream.getTracks().forEach(t => t.stop());
   stream = null;
   try { wakeLock && (await wakeLock.release()); } catch { }
@@ -633,6 +704,7 @@ function sessionFile(s) {
   meta.clips = exClips.map(c => {
     const out = { id: c.clipId, file: `clips/${c.clipId}.${c.ext}`, recorded_at: c.recordedAt };
     if (c.launch_at != null) out.launch_at = c.launch_at;
+    if (c.trigger) out.trigger = c.trigger;
     const r = c.calib && recal && recal[c.calib - 1];
     if (r) { out.calibration = r.calibration; out.empty = r.empty ? stillName(c.calib) : null; }
     return out;
